@@ -107,6 +107,73 @@ final class BackgroundServiceSettingsTests: XCTestCase {
         settings.allowOnDemandLaunch = false
         XCTAssertEqual(defaults.object(forKey: "background.allowOnDemandLaunch") as? Bool, false)
     }
+
+    // MARK: - 失败文案
+
+    private func failingSettings(messages: BackgroundServiceSettings.Messages,
+                                 enabled: Bool) -> BackgroundServiceSettings {
+        let service = MockService(status: enabled ? .enabled : .notRegistered)
+        service.registerError = TestError()
+        service.unregisterError = TestError()
+        return BackgroundServiceSettings(loginItemIdentifier: "com.uozi.uTable.BackgroundLauncher",
+                                         defaults: defaults(), loginItemService: service, messages: messages)
+    }
+
+    /// 整句由调用方给：原因插在句子中间，不再只能接在前缀后面。
+    func testWholeSentenceMessagesPlaceTheReasonWhereverTheSentenceWants() {
+        let messages = BackgroundServiceSettings.Messages(
+            enableFailed: { "Login item (\($0)) could not be enabled." },
+            disableFailed: { "Login item (\($0)) could not be disabled." })
+
+        let enabling = failingSettings(messages: messages, enabled: false)
+        enabling.setLaunchAtLogin(true)
+        XCTAssertEqual(enabling.loginItemError, "Login item (Operation not permitted) could not be enabled.")
+
+        let disabling = failingSettings(messages: messages, enabled: true)
+        disabling.setLaunchAtLogin(false)
+        XCTAssertEqual(disabling.loginItemError, "Login item (Operation not permitted) could not be disabled.")
+    }
+
+    /// 老写法：传了前缀就照旧「前缀 + 原因」。
+    func testLegacyPrefixesStillConcatenate() {
+        let messages = BackgroundServiceSettings.Messages(enableFailedPrefix: "On: ", disableFailedPrefix: "Off: ")
+        XCTAssertNil(messages.enableFailed)
+        XCTAssertNil(messages.disableFailed)
+
+        let enabling = failingSettings(messages: messages, enabled: false)
+        enabling.setLaunchAtLogin(true)
+        XCTAssertEqual(enabling.loginItemError, "On: Operation not permitted")
+
+        let disabling = failingSettings(messages: messages, enabled: true)
+        disabling.setLaunchAtLogin(false)
+        XCTAssertEqual(disabling.loginItemError, "Off: Operation not permitted")
+    }
+
+    /// 默认文案是整句（带插值的本地化 key），只给一边前缀时另一边仍是整句。
+    func testDefaultMessagesAreWholeSentences() {
+        let defaults = BackgroundServiceSettings.Messages()
+        XCTAssertNotNil(defaults.enableFailed)
+        XCTAssertNotNil(defaults.disableFailed)
+        XCTAssertEqual(defaults.disableFailedMessage("x"), "无法关闭登录后台启动：x")
+
+        let mixed = BackgroundServiceSettings.Messages(enableFailedPrefix: "On: ")
+        XCTAssertEqual(mixed.enableFailedMessage("x"), "On: x")
+        XCTAssertEqual(mixed.disableFailedMessage("x"), "无法关闭登录后台启动：x")
+    }
+
+    /// 整句 key 进了字符串表，各语言都把原因放进句子里。
+    func testWholeSentenceKeysAreLocalizedWithTheReasonPlaceholder() throws {
+        for language in ["en", "ja", "ko", "zh-Hant"] {
+            let path = try XCTUnwrap(ModuleBundle.bundle.path(forResource: "Localizable", ofType: "strings",
+                                                              inDirectory: nil, forLocalization: language),
+                                     "缺 \(language) 的字符串表")
+            let table = try XCTUnwrap(NSDictionary(contentsOfFile: path) as? [String: String])
+            for key in ["无法启用登录后台启动：%@", "无法关闭登录后台启动：%@"] {
+                let value = try XCTUnwrap(table[key], "\(language) 缺 \(key)")
+                XCTAssertTrue(value.contains("%@"), "\(language) 的 \(key) 没有原因占位符")
+            }
+        }
+    }
 }
 
 #endif

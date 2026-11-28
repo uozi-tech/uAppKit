@@ -701,6 +701,64 @@
           }
         }
       }
+    },
+    "无法启用登录后台启动：%@" : {
+      "comment" : "注册登录项失败；%@ 是系统给的原因",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't turn on launching in the background at login: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ログイン時のバックグラウンド起動をオンにできません：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로그인 시 백그라운드 실행을 켤 수 없음: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法啟用登入時在背景啟動：%@"
+          }
+        }
+      }
+    },
+    "无法关闭登录后台启动：%@" : {
+      "comment" : "注销登录项失败；%@ 是系统给的原因",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't turn off launching in the background at login: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ログイン時のバックグラウンド起動をオフにできません：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로그인 시 백그라운드 실행을 끌 수 없음: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法關閉登入時在背景啟動：%@"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
