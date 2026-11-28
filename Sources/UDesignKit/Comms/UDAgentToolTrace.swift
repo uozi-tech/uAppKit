@@ -20,6 +20,8 @@ public struct UDAgentToolTrace: View {
     let name: String
     let arguments: String
     let result: String?
+    /// 调用方已知的结果长度（字符数）；nil 时现数 `result.count`。
+    let resultLength: Int?
     let status: Status
     let resultLabel: (Int) -> String
 
@@ -27,11 +29,14 @@ public struct UDAgentToolTrace: View {
 
     public static let displayCap = 1200
 
-    public init(name: String, arguments: String, result: String? = nil, status: Status,
+    /// - Parameter resultLength: 结果的字符数，调用方手里已有（存结果时数过一次）就传进来。
+    ///   `String.count` 要从头数到尾，几十 KB 的结果每次重绘都数一遍；nil 时照旧现数。
+    public init(name: String, arguments: String, result: String? = nil, resultLength: Int? = nil, status: Status,
                 resultLabel: @escaping (Int) -> String = { String(localized: "\($0) 字符", bundle: ModuleBundle.bundle, comment: "工具结果的字符数") }) {
         self.name = name
         self.arguments = arguments
         self.result = result
+        self.resultLength = resultLength
         self.status = status
         self.resultLabel = resultLabel
         _expanded = State(initialValue: status == .failed)
@@ -55,7 +60,7 @@ public struct UDAgentToolTrace: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let result {
-                    Text(Self.truncated(result))
+                    Text(Self.truncated(result, length: resultLength))
                         .font(UD.mono(11))
                         .foregroundStyle(status == .failed ? UD.danger : UD.text2)
                         .textSelection(.enabled)
@@ -100,7 +105,7 @@ public struct UDAgentToolTrace: View {
             }
             Spacer(minLength: 4)
             if let result {
-                Text(resultLabel(result.count))
+                Text(resultLabel(resultLength ?? result.count))
                     .font(UD.font(9.5))
                     .foregroundStyle(UD.text4)
             }
@@ -125,10 +130,12 @@ public struct UDAgentToolTrace: View {
         }
     }
 
-    static func truncated(_ content: String) -> String {
-        guard content.count > displayCap else { return content }
+    /// - Parameter length: 调用方已知的总字数；nil 时现数。
+    static func truncated(_ content: String, length: Int? = nil) -> String {
+        let count = length ?? content.count
+        guard count > displayCap else { return content }
         // 总字数先转成 String 再插：保持原先不带千分位的写法（只在超过 displayCap 时出现，英文恒为复数）。
-        let total = String(content.count)
+        let total = String(count)
         return String(content.prefix(displayCap)) + "\n" + String(localized: "… 已截断（全文 \(total) 字符，模型可见完整内容）", bundle: ModuleBundle.bundle)
     }
 }
