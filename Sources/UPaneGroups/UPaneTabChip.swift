@@ -133,10 +133,16 @@ struct UPaneTabChip<TabMenu: View>: View {
             }
             .onHover { hovering = $0 }
             // 不用 SwiftUI 的 `.onDrag`：它没有位移死区，点击时手一抖就起拖、预览闪出来。
+            // 拖拽状态由会话结束回调清，不轮询鼠标按键：落下、取消、拖出窗口、拖进别的 app、拖到别的窗口
+            // 被那边接走（跨模型移交时这枚 chip 当场被拆掉）都会回调一次（拖拽源会撑到回调到达）。
+            // 先清状态再交给 app：app 在回调里拖出新窗口时，新窗口不该看到一个还在「拖拽中」的共享状态。
             .dragSource(canBegin: { !hoveringClose }, item: {
-                dragState.begin(tabID: tabID, groupID: groupID)
+                dragState.beginSession(tabID: tabID, groupID: groupID)
                 return UPaneTabDragPayload.pasteboardItem(tabID: tabID, type: dragType)
-            }, onEnded: onDragEnded) {
+            }, onEnded: { [dragState, onDragEnded] point, operation in
+                dragState.end()
+                onDragEnded?(point, operation)
+            }) {
                 UPaneTabDragPreviewChip(title: title(d), icon: d.icon)
             }
             .onDrop(of: [dragType], delegate: UPaneTabReorderDropDelegate(

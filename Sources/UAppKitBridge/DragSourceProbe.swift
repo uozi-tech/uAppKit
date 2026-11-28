@@ -37,6 +37,10 @@ public final class DragSourceProbeView: NSView, NSDraggingSource {
     /// （松在窗口外、松在不收这种载荷的地方）时操作为空——浏览器式「拖出成新窗口」据此判断。
     public var onEnded: ((_ screenPoint: NSPoint, _ operation: NSDragOperation) -> Void)?
 
+    /// 会话进行中的拖拽源。拖到一半视图可能被拆掉（标签被关了、被别的窗口接走了），这里留一份强引用，
+    /// 等会话结束回调到了再放，保证 `onEnded` 一定送到——调用方在那里清「拖拽中」的状态。
+    static var inFlight: Set<DragSourceProbeView> = []
+
     /// 测试替身。真实拖拽会话会卡在 AppKit 的拖拽循环里，直到真的松开鼠标才返回，
     /// 单测里不能起。
     var startSession: ((_ item: NSDraggingItem, _ event: NSEvent) -> Void)?
@@ -106,6 +110,7 @@ public final class DragSourceProbeView: NSView, NSDraggingSource {
             CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2,
                    width: size.width, height: size.height),
             contents: image)
+        Self.inFlight.insert(self)
         if let startSession {
             startSession(dragItem, event)
         } else {
@@ -124,8 +129,11 @@ public final class DragSourceProbeView: NSView, NSDraggingSource {
     /// 按住 Option 不改成「拷贝」——来源只给了「移动」，改了就哪儿都放不下。
     public func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
 
+    /// 会话结束的唯一出口：落在接受的目标上（`performDragOperation` 之后才到这里）、按 ESC 取消、
+    /// 在空处 / 窗口外 / 别的 app 上松手，AppKit 都回调这一次。
     public func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint,
                                 operation: NSDragOperation) {
+        Self.inFlight.remove(self)
         onEnded?(screenPoint, operation)
     }
 }

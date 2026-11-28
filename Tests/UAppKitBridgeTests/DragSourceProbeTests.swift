@@ -148,6 +148,56 @@ final class DragSourceProbeViewTests: XCTestCase {
         XCTAssertTrue(sessions.isEmpty)
     }
 
+    // MARK: 会话结束
+
+    /// 真实会话结束时 AppKit 调 `draggingSession(_:endedAt:operation:)`；替身会话不调，这里手动模拟。
+    private let fakeSession = unsafeBitCast(NSObject(), to: NSDraggingSession.self)   // 实现里不读它
+
+    private func startDrag() {
+        send(.leftMouseDown, at: press)
+        send(.leftMouseDragged, at: moved(30))
+    }
+
+    /// 落下、取消、拖出窗口、拖进别的 app 后松手都走这一个回调：调用方据此清「拖拽中」，不用轮询。
+    func testSessionEndIsReportedOnceWithTheFinalOperation() {
+        var ended: [NSDragOperation] = []
+        probe.onEnded = { _, operation in ended.append(operation) }
+        startDrag()
+        XCTAssertEqual(sessions.count, 1)
+        XCTAssertTrue(ended.isEmpty, "会话还没结束")
+        XCTAssertTrue(DragSourceProbeView.inFlight.contains(probe))
+
+        probe.draggingSession(fakeSession, endedAt: .zero, operation: [])   // 取消 / 没被接住
+        XCTAssertEqual(ended, [[]])
+        XCTAssertFalse(DragSourceProbeView.inFlight.contains(probe))
+
+        startDrag()
+        probe.draggingSession(fakeSession, endedAt: .zero, operation: .move)   // 被接住
+        XCTAssertEqual(ended, [[], .move])
+    }
+
+    /// 拖到一半拖拽源被拆掉（标签被关了）：会话还活着，结束回调照样要送到。
+    func testSessionEndStillArrivesAfterTheSourceIsTornDownMidDrag() {
+        var ended = 0
+        weak var torn: DragSourceProbeView?
+        autoreleasepool {
+            let local = DragSourceProbeView(frame: NSRect(x: 150, y: 20, width: 100, height: 30))
+            local.makeItem = { NSPasteboardItem() }
+            local.startSession = { _, _ in }
+            local.onEnded = { _, _ in ended += 1 }
+            window.contentView?.addSubview(local)
+            torn = local
+            send(.leftMouseDown, at: NSPoint(x: 190, y: 35))
+            send(.leftMouseDragged, at: NSPoint(x: 230, y: 35))
+            local.removeFromSuperview()
+        }
+        let source = try? XCTUnwrap(torn, "会话进行中拖拽源不能被释放，否则结束回调无处可去")
+        XCTAssertFalse(source?.isObserving ?? true, "离开窗口后不再旁观事件")
+        source?.draggingSession(fakeSession, endedAt: .zero, operation: [])
+        XCTAssertEqual(ended, 1)
+        XCTAssertFalse(source.map { DragSourceProbeView.inFlight.contains($0) } ?? false, "结束后放掉强引用")
+    }
+
     /// 只在本 app 内移动；别的 app 接不到。
     func testSourceOnlyOffersMoveWithinTheApp() throws {
         let session = unsafeBitCast(NSObject(), to: NSDraggingSession.self)   // 实现里不读它

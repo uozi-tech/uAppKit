@@ -102,6 +102,46 @@ final class UPaneDragStateTests: XCTestCase {
         XCTAssertNil(state.draggingTabID)
     }
 
+    private func spin(_ seconds: TimeInterval) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    /// 接得到会话结束回调的拖拽（标签 chip）不轮询：鼠标早就没按着（测试进程里一直如此），状态也不会
+    /// 被自己清掉，只等 `end()`。
+    @MainActor
+    func testBeginSessionWaitsForEndInsteadOfPolling() {
+        let state = UPaneDragState()
+        let tab = UUID(), group = UUID()
+        state.beginSession(tabID: tab, groupID: group)
+        XCTAssertEqual(state.draggingTabID, tab)
+        XCTAssertEqual(state.draggingSourceGroupID, group)
+        spin(0.4)
+        XCTAssertEqual(state.draggingTabID, tab, "beginSession 不该靠轮询鼠标按键自己结束")
+        state.end()
+        XCTAssertNil(state.draggingTabID)
+    }
+
+    /// 接不到结束回调的老入口照旧靠鼠标释放轮询兜底。
+    @MainActor
+    func testLegacyBeginStillEndsByPollingWhenTheMouseIsUp() {
+        let state = UPaneDragState()
+        state.begin(tabID: UUID(), groupID: UUID())
+        XCTAssertNotNil(state.draggingTabID)
+        for _ in 0..<40 where state.draggingTabID != nil { spin(0.025) }
+        XCTAssertNil(state.draggingTabID, "松手后轮询没有结束拖拽")
+    }
+
+    /// 轮询起来以后改走 beginSession（同一个状态对象接着拖下一次）：旧轮询要停掉，别把新会话提前结束。
+    @MainActor
+    func testBeginSessionCancelsALeftoverPoll() {
+        let state = UPaneDragState()
+        state.begin(tabID: UUID(), groupID: UUID())
+        let tab = UUID()
+        state.beginSession(tabID: tab, groupID: UUID())
+        spin(0.4)
+        XCTAssertEqual(state.draggingTabID, tab)
+    }
+
     @MainActor
     func testGroupBoundsAreASharedReferenceNotCapturedValues() {
         // `groupBounds` 是共享引用：delegate 注册后窗口 resize 也要读到新宽高，

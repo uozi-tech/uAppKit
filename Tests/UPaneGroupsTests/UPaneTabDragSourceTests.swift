@@ -30,7 +30,8 @@ final class UPaneTabDragSourceTests: XCTestCase {
         view.subviews.flatMap { [$0] + descendants(of: $0) }
     }
 
-    private func host(_ model: UPaneGroupsModel<TestPayload>) -> (window: NSWindow, host: NSView) {
+    private func host(_ model: UPaneGroupsModel<TestPayload>,
+                      dragState: UPaneDragState = UPaneDragState()) -> (window: NSWindow, host: NSView) {
         let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 800, height: 600),
                               styleMask: [.titled], backing: .buffered, defer: false)
         let host = NSHostingView(rootView: UPaneGroupArea(
@@ -39,7 +40,7 @@ final class UPaneTabDragSourceTests: XCTestCase {
             descriptor: { tab in UPaneTabDescriptor(title: tab.customTitle ?? "tab", icon: .system("doc")) },
             content: { tab, _ in Marker(tabID: tab.id) },
             emptyGroup: { _ in Color.clear },
-            onRequestClose: { _ in }))
+            onRequestClose: { _ in }).withDragState(dragState))
         window.contentView = host
         settle(window)
         return (window, host)
@@ -101,6 +102,69 @@ final class UPaneTabDragSourceTests: XCTestCase {
         send(.leftMouseDragged, at: NSPoint(x: press.x + 40, y: press.y - 60), in: window)
         XCTAssertEqual(dragged, [b])
         XCTAssertNotEqual(a, b)
+    }
+
+    // MARK: 拖拽结束
+
+    /// 替身会话不会自己结束；真实会话结束时 AppKit 调这个回调，这里手动模拟。
+    private let fakeSession = unsafeBitCast(NSObject(), to: NSDraggingSession.self)
+
+    /// 按住第二枚 chip 拖出死区，返回它的拖拽源。
+    private func dragSecondChip(in hostView: NSView, window: NSWindow) throws -> DragSourceProbeView {
+        let probes = find(DragSourceProbeView.self, in: hostView)
+            .sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
+        XCTAssertEqual(probes.count, 2)
+        for probe in probes { probe.startSession = { _, _ in } }
+        let probe = probes[1]
+        let frame = probe.convert(probe.bounds, to: nil)
+        let press = NSPoint(x: frame.minX + 14, y: frame.midY)
+        send(.leftMouseDown, at: press, in: window)
+        send(.leftMouseDragged, at: NSPoint(x: press.x + 40, y: press.y - 60), in: window)
+        return probe
+    }
+
+    /// 拖拽状态由会话的结束回调清掉（取消、拖出窗口、拖进别的 app 后松手都一样），不靠轮询鼠标：
+    /// 鼠标早就没按着（测试进程里一直如此），会话没结束之前状态也要留着。
+    func testChipDragStateLastsUntilTheSessionEnds() throws {
+        let model = UPaneGroupsModel<TestPayload>()
+        _ = model.openTab { UPaneTab(payload: .scratch, customTitle: "alpha") }
+        let b = model.openTab { UPaneTab(payload: .scratch, customTitle: "beta") }
+        let dragState = UPaneDragState()
+        let (window, hostView) = host(model, dragState: dragState)
+        defer { window.contentView = nil }
+
+        let probe = try dragSecondChip(in: hostView, window: window)
+        XCTAssertEqual(dragState.draggingTabID, b)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertEqual(dragState.draggingTabID, b, "会话还没结束，不能被轮询提前清掉")
+
+        probe.draggingSession(fakeSession, endedAt: .zero, operation: [])
+        XCTAssertNil(dragState.draggingTabID)
+        XCTAssertNil(dragState.draggingSourceGroupID)
+    }
+
+    /// 拖到一半被拖的标签被关了（chip 和它的拖拽源都拆掉了）：会话结束回调照样到，状态照样清。
+    func testChipDragStateClearsEvenIfTheTabIsClosedMidDrag() throws {
+        let model = UPaneGroupsModel<TestPayload>()
+        _ = model.openTab { UPaneTab(payload: .scratch, customTitle: "alpha") }
+        let b = model.openTab { UPaneTab(payload: .scratch, customTitle: "beta") }
+        let dragState = UPaneDragState()
+        let (window, hostView) = host(model, dragState: dragState)
+        defer { window.contentView = nil }
+
+        weak var source = try dragSecondChip(in: hostView, window: window)
+        XCTAssertEqual(dragState.draggingTabID, b)
+
+        let group = try XCTUnwrap(model.activeGroupID)
+        model.closeTab(groupID: group, index: 1)
+        // chip 带移除动画，拆掉要等一会儿。
+        for _ in 0..<20 where source?.window != nil { settle(window) }
+        XCTAssertNil(source?.window, "被关的 chip 的拖拽源应已离开窗口")
+        XCTAssertEqual(find(DragSourceProbeView.self, in: hostView).count, 1)
+
+        let live = try XCTUnwrap(source, "会话进行中拖拽源不能随 chip 一起释放")
+        live.draggingSession(fakeSession, endedAt: .zero, operation: [])
+        XCTAssertNil(dragState.draggingTabID)
     }
 
     /// 垫在标签区下面、会自己处理 `mouseDown` 的 AppKit 视图（app 里是标题栏的拖窗手柄）。

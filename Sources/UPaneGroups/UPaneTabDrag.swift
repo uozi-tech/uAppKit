@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-// 标签拖拽载荷、拖拽会话状态（鼠标释放轮询兜底）、组投放代理。
+// 标签拖拽载荷、拖拽会话状态、组投放代理。
 // 从 uTable `UTableTabDrag.swift` 泛型化搬入（uTable 那份又是从 uTerm 的
 // `TabDragItem` / `PaneDragState` / `PaneDropDelegate` 移植的）。
 
@@ -96,14 +96,22 @@ public final class UPaneDragState {
 
     @ObservationIgnored private var endPollTask: Task<Void, Never>?
 
-    /// 拖拽开始时由标签 chip 的拖拽源调用（拖过死区、会话起来之前）。这里不接会话的
-    /// 结束回调，而是启动一个鼠标释放轮询，松手即 `end()`。
-    public func begin(tabID: UUID, groupID: UUID) {
+    /// 拖拽开始（拖过死区、会话起来之前），结束由调用方在拖拽会话的结束回调里调 `end()`
+    /// （`dragSource(…, onEnded:)` / `draggingSession(_:endedAt:operation:)`）。不轮询。
+    /// 标签 chip 走这条：落下、取消、拖出窗口、拖进别的 app、拖到一半标签被关，会话结束回调都会到。
+    public func beginSession(tabID: UUID, groupID: UUID) {
         draggingTabID = tabID
         draggingSourceGroupID = groupID
         hover = nil
         reorderPreview = nil
         endPollTask?.cancel()
+        endPollTask = nil
+    }
+
+    /// 拖拽开始，但调用方接不到会话的结束回调（例如用 SwiftUI `.onDrag` 起的拖拽）：启动一个
+    /// 鼠标释放轮询兜底，松手即 `end()`。能接结束回调的用 `beginSession(tabID:groupID:)`。
+    public func begin(tabID: UUID, groupID: UUID) {
+        beginSession(tabID: tabID, groupID: groupID)
         endPollTask = Task { @MainActor [weak self] in
             // 30ms 周期：足够灵敏又不空耗。bit 0 = 鼠标左键。
             while !Task.isCancelled {
@@ -121,7 +129,7 @@ public final class UPaneDragState {
         }
     }
 
-    /// 结束拖拽会话。由鼠标释放轮询调用，也由 drop 路径兜底调用。幂等。
+    /// 结束拖拽会话。由拖拽会话的结束回调（或 `begin` 的鼠标释放轮询）调用，drop 路径也调。幂等。
     public func end() {
         draggingTabID = nil
         draggingSourceGroupID = nil
