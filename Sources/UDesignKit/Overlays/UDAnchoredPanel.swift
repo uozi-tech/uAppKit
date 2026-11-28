@@ -23,6 +23,11 @@ import AppKit
 /// **ESC**：只认发往面板或锚点所在窗口、不带 ⌘⌥⌃ 的 ESC；输入法正在组字（有 marked text）时
 /// 放行，ESC 交给输入法取消组字，不收起面板。
 ///
+/// **↑ ↓ ↩**：面板一般不是 key window（不抢父窗口按键），方向键发往父窗口。打开期间本组件在本地
+/// 事件监听里截下发往面板或父窗口、不带修饰键的 ↑ ↓ ↩（含小键盘 Enter），交给内容里登记的处理者
+/// （`UDMenu` 自动登记，见 `UDPanelKeyRouter`）；没人登记或处理者不要时原样放行。父窗口或面板里
+/// 有正在组字的输入（输入法 marked text）时一律放行，不和输入框抢键。
+///
 /// **环境不跟过来**：面板内容挂在独立 `NSHostingView` 里，是一棵新的视图树——调用方子树上的
 /// 环境值（`.environment(model)` 注入的对象、locale、`controlSize`、`udSettingsSurface` 等）
 /// **不会**传进来；只有外观（`effectiveAppearance`）由本组件带过去。内容要用的环境值在
@@ -70,6 +75,42 @@ public extension EnvironmentValues {
         get { self[UDPanelAvailableHeightKey.self] }
         set { self[UDPanelAvailableHeightKey.self] = newValue }
     }
+}
+
+/// 浮层打开期间截下来的导航键。
+enum UDPanelNavigationKey: Equatable {
+    case up, down, confirm
+}
+
+/// `.anchoredPanel` 把截下的 ↑ ↓ ↩ 交给面板内容的通道：每次呈现一个，经环境注入内容。
+/// 内容里同时只有一个处理者（后登记的顶替先登记的）；处理者返回 false 表示不要这个键，事件原样放行。
+@MainActor
+final class UDPanelKeyRouter {
+    private var handler: ((UDPanelNavigationKey) -> Bool)?
+    private var owner: ObjectIdentifier?
+
+    func register(_ owner: AnyObject, handler: @escaping (UDPanelNavigationKey) -> Bool) {
+        self.owner = ObjectIdentifier(owner)
+        self.handler = handler
+    }
+
+    /// 只撤自己登记的那个（别人已经顶替时不动）。
+    func unregister(_ owner: AnyObject) {
+        guard self.owner == ObjectIdentifier(owner) else { return }
+        self.owner = nil
+        handler = nil
+    }
+
+    var hasHandler: Bool { handler != nil }
+
+    func handle(_ key: UDPanelNavigationKey) -> Bool {
+        handler?(key) ?? false
+    }
+}
+
+extension EnvironmentValues {
+    /// 所在 `.anchoredPanel` 的导航键通道；不在面板里时为 nil。
+    @Entry var udPanelKeyRouter: UDPanelKeyRouter? = nil
 }
 
 /// 自绘面板内容里「限高内滚列表」的高度上限计算：固定上限与面板可用高度（扣掉列表以外
@@ -178,6 +219,7 @@ private struct AnchoredPanelPresenter<PanelContent: View>: NSViewRepresentable {
             AnyView(
                 content(dismiss)
                     .environment(\.udPanelAvailableHeight, availableHeight)
+                    .environment(\.udPanelKeyRouter, coord?.keyRouter)
                     .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
                         coord?.contentSizeChanged(size)
                     }
@@ -207,6 +249,8 @@ private struct AnchoredPanelPresenter<PanelContent: View>: NSViewRepresentable {
         private var opensUpward = false
         /// presenter 注入的「置 binding=false」。走 binding 而非直接拆窗口，避免同一事件里重入。
         var onRequestDismiss: (() -> Void)?
+        /// 截下的 ↑ ↓ ↩ 交给面板内容（`UDMenu` 在里面登记）。
+        let keyRouter = UDPanelKeyRouter()
 
         private var panel: NSPanel?
         private var hosting: NSHostingView<AnyView>?
@@ -359,8 +403,13 @@ private struct AnchoredPanelPresenter<PanelContent: View>: NSViewRepresentable {
         private func installDismissMonitor() {
             // 内容区点击放行（内容按钮触发后自行 dismiss）；内容区外（含透明留白）/ ESC → 关。
             // 本地监听（非 @Sendable，主线程上下文），结构对齐 UDDropdownDismiss。
+            // keyDown 里先看 ↑ ↓ ↩（交给内容里的处理者），再看 ESC。
             localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp, .rightMouseUp, .keyDown]) { [weak self] event in
                 guard let self, let panel = self.panel else { return event }
+                if UDAnchoredPanelEvents.routeNavigation(event, panel: panel, anchor: self.anchor,
+                                                         router: self.keyRouter) {
+                    return nil
+                }
                 switch UDAnchoredPanelEvents.decide(event, panel: panel, anchor: self.anchor,
                                                     inset: anchoredPanelShadowInset) {
                 case .pass:
@@ -414,7 +463,7 @@ enum UDAnchoredPanelEvents {
                   window === panel || window === anchor?.window
             else { return .pass }
             // 输入法组字中：ESC 是取消组字，不是收起面板。
-            if let editor = window.firstResponder as? NSTextView, editor.hasMarkedText() { return .pass }
+            if isComposing(in: window) { return .pass }
             return .dismissAndSwallow
         case .leftMouseUp, .rightMouseUp:
             if event.window === panel, hitsContent(event.locationInWindow, panelSize: panel.frame.size, inset: inset) {
@@ -430,6 +479,38 @@ enum UDAnchoredPanelEvents {
         default:
             return .pass
         }
+    }
+
+    /// 发往面板或锚点所在窗口、不带修饰键的 ↑ ↓ ↩ / 小键盘 Enter；别的键、别的窗口、带 ⌘⌥⌃⇧ 的都是 nil。
+    /// 父窗口或面板里正在组字（输入法 marked text）时也是 nil：这些键属于输入法（选候选、确认上屏）。
+    static func navigationKey(_ event: NSEvent, panel: NSWindow, anchor: NSView?) -> UDPanelNavigationKey? {
+        guard event.type == .keyDown,
+              event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+              let window = event.window,
+              window === panel || window === anchor?.window
+        else { return nil }
+        let key: UDPanelNavigationKey
+        switch event.keyCode {
+        case 126: key = .up
+        case 125: key = .down
+        case 36, 76: key = .confirm   // Return / 小键盘 Enter
+        default: return nil
+        }
+        if isComposing(in: panel) || isComposing(in: anchor?.window) { return nil }
+        return key
+    }
+
+    /// 截下导航键交给面板内容。返回 true = 内容处理了，事件吞掉；false = 原样放行。
+    static func routeNavigation(_ event: NSEvent, panel: NSWindow, anchor: NSView?,
+                                router: UDPanelKeyRouter) -> Bool {
+        guard router.hasHandler, let key = navigationKey(event, panel: panel, anchor: anchor) else { return false }
+        return router.handle(key)
+    }
+
+    /// 窗口的第一响应者正在组字。认 `NSTextInputClient` 而不只认 `NSTextView`：终端视图这类自绘输入
+    /// 也接输入法。
+    static func isComposing(in window: NSWindow?) -> Bool {
+        (window?.firstResponder as? NSTextInputClient)?.hasMarkedText() ?? false
     }
 
     /// 点击是否落在内容矩形内（= 面板去掉四周 inset 留白）。`point` 为面板窗口坐标（左下原点）。

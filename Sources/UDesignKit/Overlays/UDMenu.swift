@@ -8,6 +8,10 @@ import SwiftUI
 /// **实底，无模糊**（背景 `UD.overlay`），与 popover/玻璃面区分。选中态（`active`）用
 /// `UD.rowSelected` 实底 + 尾部对勾；勾选态（`checked`，开关类、可以同时勾好几项）只有对勾、不铺底；
 /// hover 用白/黑 5% 叠加，其余透明。
+///
+/// **键盘**：在 `.anchoredPanel`（`UDDropdown`）里时 ↑ ↓ 移动高亮、↩ 触发高亮项并收起（ESC 由面板收起）。
+/// 高亮和鼠标悬停是同一个：鼠标移到哪行，下一次 ↓ 就从哪行往下走。没有高亮时第一下落在当前选中项
+/// （`active`）上，没有选中项就是第一项（↑ 是最后一项）；分隔线和纯展示项（无 `action`）跳过。
 public struct UDMenu: View {
     /// 菜单宽度。
     let width: CGFloat
@@ -31,6 +35,14 @@ public struct UDMenu: View {
     @State private var viewportHeight: CGFloat?
     /// 已做过「滚到选中项」（只在首次判出溢出后做一次）。
     @State private var didInitialScroll = false
+    /// 高亮行的键（鼠标悬停与 ↑ ↓ 共用）。
+    @State private var highlighted: String?
+    /// ↑ ↓ 移到的行：滚进可见区（鼠标悬停不滚）。
+    @State private var keyboardTarget: String?
+
+    /// 所在 `.anchoredPanel` 的导航键通道；不在面板里时为 nil，不接键盘。
+    @Environment(\.udPanelKeyRouter) private var keyRouter
+    @Environment(\.udMenuDismiss) private var dismiss
 
     public init(width: CGFloat = 200, head: String? = nil, maxHeight: CGFloat? = UDMenu.defaultMaxHeight, items: [UDMenuItem]) {
         self.width = width
@@ -55,7 +67,14 @@ public struct UDMenu: View {
                         .padding(.horizontal, 2)
                         .padding(.vertical, 4)
                 } else {
-                    UDMenuItemRow(item: item).id(row.key)
+                    UDMenuItemRow(item: item, highlighted: highlighted == row.key) { inside in
+                        if inside {
+                            highlighted = row.key
+                        } else if highlighted == row.key {
+                            highlighted = nil
+                        }
+                    }
+                    .id(row.key)
                 }
             }
         }
@@ -92,6 +111,32 @@ public struct UDMenu: View {
                 didInitialScroll = true
                 DispatchQueue.main.async { proxy.scrollTo(active, anchor: .center) }
             }
+            .onChange(of: keyboardTarget) {
+                guard let keyboardTarget else { return }
+                proxy.scrollTo(keyboardTarget)
+            }
+        }
+    }
+
+    /// ↑ ↓ ↩。返回 false = 不要这个键（没有可点的项、↩ 时没有高亮），事件原样放行。
+    func handle(_ key: UDPanelNavigationKey) -> Bool {
+        let navigable = rows.filter { !$0.item.isDivider && $0.item.action != nil }
+        guard !navigable.isEmpty else { return false }
+        switch key {
+        case .confirm:
+            guard let highlighted, let action = navigable.first(where: { $0.key == highlighted })?.item.action
+            else { return false }
+            action()
+            dismiss()
+            return true
+        case .up, .down:
+            let next = UDMenuHighlight.next(key == .down ? .down : .up,
+                                            in: navigable.map(\.key),
+                                            current: highlighted,
+                                            selected: navigable.first { $0.item.active }?.key)
+            highlighted = next
+            keyboardTarget = next
+            return true
         }
     }
 
@@ -127,6 +172,71 @@ public struct UDMenu: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 9))
         // 落影由承载它的 `.anchoredPanel` 统一提供（见 UDDropdown）；此处不再自带，避免双重阴影。
+        .background {
+            if let keyRouter {
+                UDPanelKeyBridge(router: keyRouter, handler: handle)
+            }
+        }
+    }
+}
+
+/// ↑ ↓ 时高亮落到哪一行（单测守它）。不绕回：到头再按停在头上。
+nonisolated enum UDMenuHighlight {
+    enum Direction { case up, down }
+
+    /// - Parameters:
+    ///   - keys: 可导航行的键，按显示次序。
+    ///   - current: 当前高亮；nil 或已不在列表里时，第一下落在 `selected`，没有就落在首（↓）/ 尾（↑）。
+    static func next(_ direction: Direction, in keys: [String], current: String?, selected: String?) -> String? {
+        guard !keys.isEmpty else { return nil }
+        guard let current, let index = keys.firstIndex(of: current) else {
+            if let selected, keys.contains(selected) { return selected }
+            return direction == .down ? keys.first : keys.last
+        }
+        let moved = direction == .down ? min(index + 1, keys.count - 1) : max(index - 1, 0)
+        return keys[moved]
+    }
+}
+
+/// 把 `UDMenu` 的键处理登记到面板的通道上。走平台视图是为了每次宿主重新求值都拿到最新的处理者
+/// （闭包里的 `items` / `action` 是那一次求值的），菜单离开视图树时撤掉。
+private struct UDPanelKeyBridge: NSViewRepresentable {
+    let router: UDPanelKeyRouter
+    let handler: (UDPanelNavigationKey) -> Bool
+
+    /// 跟着「在不在窗口里」登记 / 撤销：宿主视图被拿掉时 SwiftUI 不一定马上 dismantle。
+    final class BridgeView: NSView {
+        weak var router: UDPanelKeyRouter?
+        var handler: ((UDPanelNavigationKey) -> Bool)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            sync()
+        }
+
+        func sync() {
+            guard let router else { return }
+            if window != nil, let handler {
+                router.register(self, handler: handler)
+            } else {
+                router.unregister(self)
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> BridgeView { BridgeView() }
+
+    func updateNSView(_ view: BridgeView, context: Context) {
+        if let old = view.router, old !== router { old.unregister(view) }
+        view.router = router
+        view.handler = handler
+        view.sync()
+    }
+
+    static func dismantleNSView(_ view: BridgeView, coordinator: ()) {
+        view.router?.unregister(view)
     }
 }
 
@@ -142,11 +252,13 @@ public extension EnvironmentValues {
     }
 }
 
-/// 单条菜单行（hover 态内部自管理）。`item.action` 非 nil 时整行可点（功能菜单）；
+/// 单条菜单行（高亮由 `UDMenu` 管，鼠标悬停经 `onHover` 报上去）。`item.action` 非 nil 时整行可点（功能菜单）；
 /// 为 nil 时为纯展示（Gallery）。
 private struct UDMenuItemRow: View {
     let item: UDMenuItem
-    @State private var hovered = false
+    /// 高亮（鼠标悬停或 ↑ ↓ 移到这里），由 `UDMenu` 统一管。
+    let highlighted: Bool
+    let onHover: (Bool) -> Void
     /// 由 `UDDropdown` 注入：选中后收起浮层。独立 `UDMenu` 时为 no-op。
     @Environment(\.udMenuDismiss) private var dismiss
 
@@ -200,7 +312,7 @@ private struct UDMenuItemRow: View {
                 .fill(background)
         }
         .contentShape(RoundedRectangle(cornerRadius: UD.Radius.sm))
-        .onHover { hovered = $0 }
+        .onHover(perform: onHover)
     }
 
     private var foreground: Color {
@@ -213,7 +325,7 @@ private struct UDMenuItemRow: View {
     private static let hoverBg = UD.dyn(.white(0.05), .black(0.05))
 
     private var background: Color {
-        switch UDMenuRowFill(active: item.active, hovered: hovered) {
+        switch UDMenuRowFill(active: item.active, hovered: highlighted) {
         case .selected: UD.rowSelected
         case .hover: Self.hoverBg
         case .none: .clear
