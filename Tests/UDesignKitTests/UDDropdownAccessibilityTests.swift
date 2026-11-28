@@ -35,6 +35,29 @@ final class UDDropdownAccessibilityTests: XCTestCase {
     }
 
     func testTriggerIsAnAccessibilityButtonThatOpensThePanel() throws {
+        try assertTriggerOpensAndClosesThePanel()
+    }
+
+    /// 同一进程里前面的用例开过窗口、读过 AX 树之后，按下触发器那一刻浮层的锚点往往还没挂进窗口
+    /// （SwiftUI 晚一拍才把平台视图插进去）。`.anchoredPanel` 要在锚点进窗口后补开，不能把这次展开丢掉。
+    func testTriggerOpensThePanelAfterAnotherWindowWasInspected() throws {
+        _ = NSApplication.shared
+        NSApp.finishLaunching()
+        let other = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: 240, height: 80),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        other.contentView = NSHostingView(rootView: Button("别的窗口") {}.frame(width: 240, height: 80))
+        other.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        other.orderFrontRegardless()
+        let otherContent = try XCTUnwrap(other.contentView)
+        XCTAssertTrue(waitUntil { nodes(in: otherContent).contains { role($0) == NSAccessibility.Role.button.rawValue } })
+        other.contentView = NSView()
+        other.orderOut(nil)
+
+        try assertTriggerOpensAndClosesThePanel()
+    }
+
+    private func assertTriggerOpensAndClosesThePanel() throws {
         // `swift test` 的进程里没有跑起来的 App：不 finishLaunching 的话 SwiftUI 不建 AX 树
         // （NSHostingView 下只有一个空 AXGroup），这条用例就判不出触发器是不是按钮。
         _ = NSApplication.shared

@@ -154,7 +154,12 @@ private struct AnchoredPanelPresenter<PanelContent: View>: NSViewRepresentable {
 
     /// 锚点只用来量位置：对命中测试透明。它铺在使用方的 background / overlay 里，大小随锚定内容走，
     /// 放进 overlay 时会盖住底下的控件吞掉点击（uGit 历史表：CI 浮层的锚点挡住了一片提交行）。
-    func makeNSView(context: Context) -> NSView { PassthroughAnchorView() }
+    func makeNSView(context: Context) -> NSView {
+        let view = PassthroughAnchorView()
+        let coord = context.coordinator
+        view.onMoveToWindow = { [weak coord] in coord?.anchorMovedToWindow() }
+        return view
+    }
 
     func updateNSView(_ nsView: NSView, context: Context) {
         let coord = context.coordinator
@@ -208,13 +213,24 @@ private struct AnchoredPanelPresenter<PanelContent: View>: NSViewRepresentable {
         /// 本次呈现注入内容的可用高度（nil = 自然高度放得下）；刷新内容时沿用，不重新定方向。
         private var availableHeight: CGFloat?
         private var localMonitor: Any?
+        /// 宿主要求的展开状态。锚点还没进窗口时 `present()` 无从定位，记下来等锚点进窗口再补开。
+        private var wantsPresented = false
 
         func setPresented(_ presented: Bool) {
+            wantsPresented = presented
             if presented {
                 if panel == nil { present() } else { refreshContent() }
             } else {
                 tearDown()
             }
+        }
+
+        /// 锚点进出窗口（`PassthroughAnchorView.viewDidMoveToWindow`）。SwiftUI 把平台视图挂进窗口
+        /// 可能晚于 `updateNSView`：展开请求先到、锚点还没有 `window` 时 `present()` 只能放弃，
+        /// 不在这里补开的话这次展开就丢了（binding 已是 true，再按触发器反而是收起）。
+        func anchorMovedToWindow() {
+            guard wantsPresented, panel == nil, anchor?.window != nil else { return }
+            present()
         }
 
         /// 已展开时宿主再次求值（内容依赖的状态变了，如模型列表加载完）：用最新的 content 替换 rootView。
@@ -433,6 +449,14 @@ private final class UDKeyableBorderlessPanel: NSPanel {
 #if os(macOS)
 /// `AnchoredPanelPresenter` 的锚点视图：只提供坐标，不接任何鼠标事件。
 final class PassthroughAnchorView: NSView {
+    /// 进出窗口时通知呈现器（展开请求可能早于锚点进窗口，见 `anchorMovedToWindow`）。
+    var onMoveToWindow: (() -> Void)?
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onMoveToWindow?()
+    }
 }
 #endif
