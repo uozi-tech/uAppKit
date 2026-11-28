@@ -34,9 +34,15 @@ public struct UDSessionsDropdown: View {
     /// 「新建对话」回调。
     let onNew: () -> Void
 
-    public init(sessions: [UDChatSessionItem] = .sample, onNew: @escaping () -> Void = {}) {
+    public init(sessions: [UDChatSessionItem], onNew: @escaping () -> Void = {}) {
         self.sessions = sessions
         self.onNew = onNew
+    }
+
+    /// 不传会话 → 设计稿示例会话。产品界面里忘了传会显示一列假对话，所以不再默认。
+    @available(*, deprecated, message: "不再默认填示例数据：传 sessions，预览里用 UDSessionsDropdown(sessions: .sample)")
+    public init(onNew: @escaping () -> Void = {}) {
+        self.init(sessions: .sample, onNew: onNew)
     }
 
     public var body: some View {
@@ -180,7 +186,7 @@ public extension Array where Element == UDChatSessionItem {
 }
 
 #Preview {
-    UDSessionsDropdown()
+    UDSessionsDropdown(sessions: .sample)
         .padding(40)
         .background(UD.bg)
 }

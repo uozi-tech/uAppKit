@@ -47,14 +47,19 @@ public struct UDStatusBar: View {
     let leading: [UDFooterItem]
     let trailing: [UDFooterItem]
 
-    /// `nil` → 使用默认示例数据。
+    /// 只有前导组。
+    public init(items: [UDFooterItem]) {
+        self.leading = items
+        self.trailing = []
+    }
+
+    /// `nil` / 不传 → 设计稿示例数据。产品界面里忘了传数据会静悄悄显示一台假服务器，所以不再默认。
+    @available(*, deprecated, message: "不再默认填示例数据：传 items，或 UDStatusBar(leading: UDStatusBar.sampleLeading, trailing: UDStatusBar.sampleTrailing)")
     public init(items: [UDFooterItem]? = nil) {
         if let items {
-            self.leading = items
-            self.trailing = []
+            self.init(items: items)
         } else {
-            self.leading = UDStatusBar.sampleLeading
-            self.trailing = UDStatusBar.sampleTrailing
+            self.init(leading: UDStatusBar.sampleLeading, trailing: UDStatusBar.sampleTrailing)
         }
     }
 
@@ -82,14 +87,14 @@ public struct UDStatusBar: View {
         }
     }
 
-    // MARK: 默认示例
+    // MARK: 设计稿示例（预览 / Gallery 用）
 
-    static let sampleLeading: [UDFooterItem] = [
+    public static let sampleLeading: [UDFooterItem] = [
         UDFooterItem(systemImage: "shippingbox", color: UD.mPlatform, label: "Ubuntu 22.04 LTS"),
         UDFooterItem(systemImage: "server.rack", color: UD.mEndpoint, label: "root@203.0.113.10:22"),
     ]
 
-    static let sampleTrailing: [UDFooterItem] = [
+    public static let sampleTrailing: [UDFooterItem] = [
         UDFooterItem(systemImage: "clock", color: UD.mUptime, label: "47d 16h"),
         UDFooterItem(systemImage: "waveform.path.ecg", color: UD.mLoad, label: "0.42"),
         UDFooterItem(systemImage: "cpu", color: UD.mCPU, label: "8x 2.40GHz"),
@@ -117,7 +122,7 @@ public struct UDCopyrightFooter: View {
 
 #Preview {
     VStack(spacing: UD.Space.xxxl) {
-        UDStatusBar()
+        UDStatusBar(leading: UDStatusBar.sampleLeading, trailing: UDStatusBar.sampleTrailing)
             .frame(width: 760)
             .clipShape(RoundedRectangle(cornerRadius: UD.Radius.md, style: .continuous))
             .overlay {
