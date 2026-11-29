@@ -33,6 +33,8 @@ public struct UWindowTabStrip<TabMenu: View>: View {
     private let onMove: @MainActor (_ tabID: UUID, _ slot: UPaneReorderSlot) -> Void
     private let onDragEnded: ((_ tabID: UUID, _ screenPoint: NSPoint, _ accepted: Bool) -> Void)?
     private let tabMenu: (UUID) -> TabMenu
+    /// 画在窗口标题栏里（默认）还是内容卡里，见 `UPaneGroupStyle.inTitleBar`。
+    private let inTitleBar: Bool
 
     @State private var ownDragState = UPaneDragState()
     @Environment(\.uPaneSharedDragState) private var sharedDragState
@@ -51,6 +53,8 @@ public struct UWindowTabStrip<TabMenu: View>: View {
         /// 编辑区用同一个类型。
         dragType: UTType,
         height: CGFloat = 38,
+        /// 画在窗口标题栏里（默认）。画在内容卡里时传 false：活动标签用卡内的颜色，按下也不必防拖窗口。
+        inTitleBar: Bool = true,
         /// 每个 chip 自己的 body 里求值（同 `UPaneGroupArea`）。
         descriptor: @escaping (UUID) -> UPaneTabDescriptor,
         onActivate: @escaping (UUID) -> Void,
@@ -65,6 +69,7 @@ public struct UWindowTabStrip<TabMenu: View>: View {
         self.activeTabID = activeTabID
         self.dragType = dragType
         self.height = height
+        self.inTitleBar = inTitleBar
         self.descriptor = descriptor
         self.onActivate = onActivate
         self.onRequestClose = onRequestClose
@@ -116,7 +121,7 @@ public struct UWindowTabStrip<TabMenu: View>: View {
             dragType: dragType,
             groupID: stripID,
             stripHeight: height,
-            style: .card,
+            style: inTitleBar ? .titleBar : .card,
             onActivate: { onActivate(id) },
             onClose: { onRequestClose(id) },
             tabs: { [order] in order.ids },
@@ -141,6 +146,7 @@ extension UWindowTabStrip where TabMenu == EmptyView {
         activeTabID: UUID?,
         dragType: UTType,
         height: CGFloat = 38,
+        inTitleBar: Bool = true,
         descriptor: @escaping (UUID) -> UPaneTabDescriptor,
         onActivate: @escaping (UUID) -> Void,
         onRequestClose: @escaping (UUID) -> Void,
@@ -148,7 +154,7 @@ extension UWindowTabStrip where TabMenu == EmptyView {
         onDragEnded: ((_ tabID: UUID, _ screenPoint: NSPoint, _ accepted: Bool) -> Void)? = nil
     ) {
         self.init(stripID: stripID, tabIDs: tabIDs, activeTabID: activeTabID, dragType: dragType,
-                  height: height, descriptor: descriptor, onActivate: onActivate,
+                  height: height, inTitleBar: inTitleBar, descriptor: descriptor, onActivate: onActivate,
                   onRequestClose: onRequestClose, onMove: onMove, onDragEnded: onDragEnded,
                   tabMenu: { _ in EmptyView() })
     }

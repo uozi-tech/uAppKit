@@ -24,16 +24,25 @@ public struct UPaneGroupStyle: Sendable, Equatable {
     /// `.card` 下标签条底部是否画 1pt `UD.border` 线（两侧同为卡面色）。标签条下面紧接
     /// 编辑器 / 预览这类铺满的正文时用它标出正文起点；正文是凹槽或自带分区时不需要。
     public var stripDivider: Bool
+    /// 标签坐在窗口标题栏里（`UWindowTabStrip` 默认如此）。两处不同：
+    /// - 活动标签画成和下面内容卡同色的胶囊（`UD.panel` + 细轮廓），在画布色的标题栏上一眼认得出；
+    ///   卡内的标签条底色已是卡面色，活动标签照旧是 `UD.panelHi`。
+    /// - 标签本身是个按钮：按在标签上的这一下由它接住，不会被 AppKit 当成拖窗口
+    ///  （标题栏里没有按钮接住的按下，AppKit 在派发给视图之前就开始拖窗口）。
+    public var inTitleBar: Bool
 
-    public init(_ kind: Kind, stripDivider: Bool = false) {
+    public init(_ kind: Kind, stripDivider: Bool = false, inTitleBar: Bool = false) {
         self.kind = kind
         self.stripDivider = stripDivider
+        self.inTitleBar = inTitleBar
     }
 
     public static let classic = UPaneGroupStyle(.classic)
     public static let card = UPaneGroupStyle(.card)
     /// `.card` + 标签条底线。
     public static let cardDivided = UPaneGroupStyle(.card, stripDivider: true)
+    /// `.card` 的标签坐在窗口标题栏里，见 `inTitleBar`。
+    public static let titleBar = UPaneGroupStyle(.card, inTitleBar: true)
 
     /// 胶囊标签的高与圆角（设计稿 `.ut-tab`：height 26 · radius 7）。
     public static let pillHeight: CGFloat = 26

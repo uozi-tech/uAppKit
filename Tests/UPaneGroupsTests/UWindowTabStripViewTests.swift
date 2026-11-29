@@ -110,6 +110,61 @@ final class UWindowTabStripViewTests: XCTestCase {
         window.contentView = nil
     }
 
+    nonisolated(unsafe) static var windowDrags = 0
+
+    /// 标题栏里按在标签上不拖窗口：标题栏里没有按钮接住的按下，AppKit 在派发给视图之前就 `performDrag`
+    ///（标签的激活与拖出都是事件旁观，不是手势，接不住）。对照组：同样的标签条标成画在卡里，就会拖窗口——
+    /// 证明这个窗口、这样按下确实会触发，`inTitleBar` 的那次 0 才有意义。
+    func testPressingATabInTheTitleBarDoesNotDragTheWindow() throws {
+        let sel = #selector(NSWindow.performDrag(with:))
+        let original = method_getImplementation(try XCTUnwrap(class_getInstanceMethod(NSWindow.self, sel)))
+        let block: @convention(block) (AnyObject, NSEvent) -> Void = { _, _ in Self.windowDrags += 1 }
+        class_replaceMethod(NSWindow.self, sel, imp_implementationWithBlock(block), "v@:@")
+        defer { class_replaceMethod(NSWindow.self, sel, original, "v@:@") }
+
+        func drags(inTitleBar: Bool) -> Int {
+            let ids = [UUID(), UUID()]
+            let root = VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: 80, height: 1)
+                    UWindowTabStrip(stripID: UUID(), tabIDs: ids, activeTabID: ids[0], dragType: .plainText,
+                                    inTitleBar: inTitleBar,
+                                    descriptor: { _ in UPaneTabDescriptor(title: "zsh tab") },
+                                    onActivate: { _ in }, onRequestClose: { _ in }, onMove: { _, _ in })
+                    Spacer()
+                }
+                Color.white
+            }
+            .ignoresSafeArea(.container, edges: .top)
+            let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 800, height: 400),
+                                  styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                                  backing: .buffered, defer: false)
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.contentView = NSHostingView(rootView: root)
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            for _ in 0..<20 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+                window.displayIfNeeded()
+            }
+            let height = window.contentView?.superview?.bounds.height ?? 400
+            Self.windowDrags = 0
+            // 标签的正文处（避开右端的 ×），标题栏中线。
+            let point = NSPoint(x: 110, y: height - 19)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                                    timestamp: ProcessInfo.processInfo.systemUptime,
+                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                    clickCount: 1, pressure: 1)!)
+            }
+            return Self.windowDrags
+        }
+
+        XCTAssertEqual(drags(inTitleBar: false), 1, "对照：没有按钮接住的按下会拖窗口")
+        XCTAssertEqual(drags(inTitleBar: true), 0)
+    }
+
     private func firstScrollView(in view: NSView) -> NSScrollView? {
         if let scroll = view as? NSScrollView { return scroll }
         for sub in view.subviews { if let hit = firstScrollView(in: sub) { return hit } }

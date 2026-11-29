@@ -120,7 +120,7 @@ struct UPaneTabChip<TabMenu: View>: View {
 
     var body: some View {
         let d = descriptor()
-        chip(d)
+        pressTarget(chip(d))
             .contentShape(Rectangle())
             // **按下即激活**，对齐原生标签栏 / 浏览器标签（`.onTapGesture` 的抬起
             // 触发读起来像输入延迟）。走事件旁观而不是 SwiftUI 手势：任何在按下瞬间就
@@ -175,6 +175,24 @@ struct UPaneTabChip<TabMenu: View>: View {
             }
     }
 
+    /// 标题栏里的标签包成一个不改样子的按钮：标题栏里的按下要有按钮接住，否则 AppKit 在派发给视图之前
+    /// 就把它当成拖窗口（`-[NSWindow _handleLeftMouseDownEvent:]` 直接 `performDrag`），按住标签一拖整个窗口
+    /// 跟着走。点按手势、拖动手势、窗口拖动类的 content shape 都挡不住，只有按钮挡得住（探针实测）。按钮自己
+    /// 不做事：激活在按下时由 `onPointerDown` 做，拖出标签由 `dragSource` 做，都是事件旁观，不受它影响；
+    /// 里面的 × 是嵌套的按钮，照常先接住自己那一块。
+    @ViewBuilder
+    private func pressTarget(_ content: some View) -> some View {
+        if style.inTitleBar {
+            Button {} label: { content }
+                .buttonStyle(UPaneTabPressStyle())
+        } else {
+            content
+        }
+    }
+
+    /// 标题栏里的活动标签：和下面内容卡同色、同样的细轮廓（`UD.panel`）。
+    private var activePillFill: Color { style.inTitleBar ? UD.panel : UD.panelHi }
+
     @ViewBuilder
     private func chip(_ d: UPaneTabDescriptor) -> some View {
         switch style.kind {
@@ -220,8 +238,14 @@ struct UPaneTabChip<TabMenu: View>: View {
         }
         .padding(.leading, 10).padding(.trailing, 4)
         .frame(height: UPaneGroupStyle.pillHeight)
-        .background(isFront ? UD.panelHi : (hovering ? UD.panelHover : Color.clear),
+        .background(isFront ? activePillFill : (hovering ? UD.panelHover : Color.clear),
                     in: .rect(cornerRadius: UPaneGroupStyle.pillRadius, style: .continuous))
+        .overlay {
+            if style.inTitleBar && isFront {
+                RoundedRectangle(cornerRadius: UPaneGroupStyle.pillRadius, style: .continuous)
+                    .strokeBorder(UD.border, lineWidth: 1)
+            }
+        }
     }
 
     @ViewBuilder
@@ -300,5 +324,9 @@ private struct UPaneTabDragPreviewChip: View {
         .background(UD.overlay, in: .rect(cornerRadius: 7, style: .circular))
         .overlay { RoundedRectangle(cornerRadius: 7).stroke(UD.borderHi, lineWidth: 1) }
     }
+}
+/// 见 `UPaneTabChip.pressTarget`：只为接住按下，不画按下态（标签按下即激活，状态由标签自己画）。
+private struct UPaneTabPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 #endif
