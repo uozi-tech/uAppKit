@@ -246,18 +246,6 @@
     "$" : {
       "shouldTranslate" : false
     },
-    "claude-sonnet" : {
-      "shouldTranslate" : false
-    },
-    "gpt-4o" : {
-      "shouldTranslate" : false
-    },
-    "icon" : {
-      "shouldTranslate" : false
-    },
-    "loading" : {
-      "shouldTranslate" : false
-    },
     "上传" : {
       "localizations" : {
         "en" : {
@@ -341,9 +329,6 @@
           }
         }
       }
-    },
-    "为什么 nginx 偶尔会 502？日志里看不出明显规律。" : {
-      "shouldTranslate" : false
     },
     "会话历史" : {
       "localizations" : {
@@ -486,9 +471,6 @@
         }
       }
     },
-    "先确认上游是否短暂不可达。把完整配置导出来看 upstream 与 worker 设置：" : {
-      "shouldTranslate" : false
-    },
     "关闭标签" : {
       "localizations" : {
         "en" : {
@@ -516,9 +498,6 @@
           }
         }
       }
-    },
-    "再留意" : {
-      "shouldTranslate" : false
     },
     "刚刚" : {
       "localizations" : {
@@ -1488,9 +1467,6 @@
         }
       }
     },
-    "正在分析最近一小时的 5xx 时间分布" : {
-      "shouldTranslate" : false
-    },
     "没有匹配「%@」的模型" : {
       "localizations" : {
         "en" : {
@@ -1574,12 +1550,6 @@
           }
         }
       }
-    },
-    "热加载" : {
-      "shouldTranslate" : false
-    },
-    "的取值。" : {
-      "shouldTranslate" : false
     },
     "移除" : {
       "localizations" : {
@@ -1693,9 +1663,6 @@
           }
         }
       }
-    },
-    "纯方块" : {
-      "shouldTranslate" : false
     },
     "紫" : {
       "comment" : "强调色名",
