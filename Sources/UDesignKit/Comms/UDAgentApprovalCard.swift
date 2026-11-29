@@ -80,6 +80,8 @@ public struct UDAgentApprovalCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
             }
+            // 正文是 SQL / 命令 / 参数：从右到左的界面语言下也左起。
+            .environment(\.layoutDirection, .leftToRight)
             .frame(maxHeight: 180)
             .fixedSize(horizontal: false, vertical: true)
             .background { RoundedRectangle(cornerRadius: UD.Radius.sm).fill(UD.uw03) }

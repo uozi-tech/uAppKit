@@ -144,6 +144,8 @@ public struct UDToolCall: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // 命令按终端的方向排：从右到左的界面语言下 `$` 仍在命令前、左起。
+        .environment(\.layoutDirection, .leftToRight)
         // 代码块底用 panelHi（日间 #EEEEEA / 夜间 #1C1C20）随主题——日间不再是黑底白字。
         .background(UD.panelHi)
     }
@@ -158,6 +160,8 @@ public struct UDToolCall: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
         }
+        // 终端输出：从右到左的界面语言下也左起。
+        .environment(\.layoutDirection, .leftToRight)
         .frame(maxHeight: 110)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)

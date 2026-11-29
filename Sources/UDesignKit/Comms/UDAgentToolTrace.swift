@@ -58,6 +58,8 @@ public struct UDAgentToolTrace: View {
                         .foregroundStyle(UD.text3)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        // 参数与结果是 JSON / 工具输出：从右到左的界面语言下也左起。
+                        .environment(\.layoutDirection, .leftToRight)
                 }
                 if let result {
                     Text(Self.truncated(result, length: resultLength))
@@ -65,6 +67,7 @@ public struct UDAgentToolTrace: View {
                         .foregroundStyle(status == .failed ? UD.danger : UD.text2)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .environment(\.layoutDirection, .leftToRight)
                 }
             }
         }
@@ -109,7 +112,9 @@ public struct UDAgentToolTrace: View {
                     .font(UD.font(9.5))
                     .foregroundStyle(UD.text4)
             }
-            Image(systemName: "chevron.right")
+            // `chevron.forward`：收起时朝「前」（从右到左的界面语言下朝左），转 90° 朝下。
+            // `rotationEffect` 在 RTL 下自己也镜像，两种方向都不用分支；`chevron.right` 在 RTL 下不镜像。
+            Image(systemName: "chevron.forward")
                 .font(.system(size: 8, weight: .semibold))
                 .foregroundStyle(UD.text4)
                 .rotationEffect(.degrees(expanded ? 90 : 0))

@@ -28,7 +28,8 @@ public struct UDDisclosureHeader: View {
             isExpanded.toggle()
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "chevron.right")
+                // `chevron.forward`：从右到左的界面语言下收起时朝左；旋转在 RTL 下自己也镜像，展开照样朝下。
+                Image(systemName: "chevron.forward")
                     .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(UD.text4)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))

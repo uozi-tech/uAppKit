@@ -74,7 +74,7 @@ public struct UDGlyphButton: View {
         HStack(spacing: 8) {
             UDGlyphButton(icon: .sf("chevron.left.forwardslash.chevron.right"), help: "SQL") {}
             UDGlyphButton(icon: .sf("sparkles"), active: true, help: "AI") {}
-            UDGlyphButton(icon: .sf("chevron.left"), width: 32, height: 32, help: "上一页") {}
+            UDGlyphButton(icon: .sf("chevron.backward"), width: 32, height: 32, help: "上一页") {}
             UDGlyphButton(icon: .sf("gearshape"), help: "设置") {}
         }
         .padding(20).background(UD.panel).environment(\.colorScheme, scheme)

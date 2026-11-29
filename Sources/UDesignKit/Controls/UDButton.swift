@@ -446,7 +446,7 @@ private struct UDIconButtonStyle: ButtonStyle {
                 Text("icon").font(UD.caption).foregroundStyle(UD.text3).frame(width: 72, alignment: .leading)
                 UDIconButton(systemImage: "pencil") {}
                 UDIconButton(systemImage: "wand.and.stars", style: .filled) {}
-                UDIconButton(systemImage: "chevron.left", size: 32, style: .bordered) {}
+                UDIconButton(systemImage: "chevron.backward", size: 32, style: .bordered) {}
                 UDIconButton(systemImage: "trash", style: .danger) {}
                 UDIconButton(systemImage: "xmark", size: 18) {}
             }
