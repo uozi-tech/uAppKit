@@ -42,6 +42,8 @@ public struct UDAgentComposer<Accessory: View, Toolbar: View>: View {
     var onStop: () -> Void
     @ViewBuilder var accessory: () -> Accessory
     @ViewBuilder var toolbar: () -> Toolbar
+    /// 卡片里、输入行上面的一排（待发的附件缩略图）。nil 不占位。见 `attachmentTray(_:)`。
+    var attachmentTray: AnyView?
 
     @FocusState private var ownFocus: Bool
     @Environment(\.colorScheme) private var colorScheme
@@ -53,7 +55,7 @@ public struct UDAgentComposer<Accessory: View, Toolbar: View>: View {
     ///   - canStop: Agent 是否在跑。为真时出现停止钮，esc 触发 `onStop`。
     ///   - focus: 消费方要自己控制焦点（如外部动作把文字塞进输入框后聚焦）时传入；
     ///     不传则组件自管。
-    ///   - accessory: 输入行前缀（如已确认的命令 token），与文字同一行。
+    ///   - accessory: 输入行前缀（如已确认的命令 token），与文字同一行。待发的附件用 `attachmentTray(_:)`。
     ///   - toolbar: 工具栏左侧内容；右侧的停止 / 发送由组件自己画。
     public init(
         text: Binding<String>,
@@ -87,6 +89,16 @@ public struct UDAgentComposer<Accessory: View, Toolbar: View>: View {
         self.onStop = onStop
         self.accessory = accessory
         self.toolbar = toolbar
+    }
+
+    /// 在卡片里、输入行上面摆一排待发的附件（缩略图、文件块），文字照旧从卡片左边开始、占满一行。
+    /// nil 时不占位。别把附件放进 `accessory`：那是和文字同一行的前缀，附件一宽就把文字挤到右边。
+    ///
+    /// 有没有附件都用这同一个视图、只换参数：在外面按有无附件换成两棵视图，输入框会丢焦点。
+    public func attachmentTray<Content: View>(_ content: Content?) -> Self {
+        var copy = self
+        copy.attachmentTray = content.map { AnyView($0) }
+        return copy
     }
 
     private func takeFocus() {
@@ -125,6 +137,11 @@ public struct UDAgentComposer<Accessory: View, Toolbar: View>: View {
     private var card: some View {
         let shape = RoundedRectangle(cornerRadius: UDAgentComposerLayout.cornerRadius, style: .continuous)
         return VStack(alignment: .leading, spacing: 8) {
+            if let attachmentTray {
+                attachmentTray
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, -4)
+            }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 accessory()
                 TextField(placeholder, text: $text, axis: .vertical)

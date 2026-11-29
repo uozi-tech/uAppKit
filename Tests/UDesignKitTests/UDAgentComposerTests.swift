@@ -1,4 +1,6 @@
 #if os(macOS)
+import AppKit
+import SwiftUI
 import XCTest
 @testable import UDesignKit
 
@@ -42,6 +44,35 @@ final class UDAgentComposerTests: XCTestCase {
                        "UDAgentComposer 聚焦时不应换成强调色描边。")
     }
 
+    /// 待发的附件（`attachmentTray`）摆在输入行上面：输入框的左边、宽度、高度都和没有附件时一样，卡片往上长一排。
+    /// 放进 `accessory` 的话附件和文字同一行，文字被挤到右边（uTerm 控制台 2026-11-29）。
+    @MainActor
+    func testAttachmentTraySitsAboveTheInputRow() async throws {
+        func frames(tray: Bool) async throws -> (field: NSRect, card: NSRect) {
+            let composer = UDAgentComposer(text: .constant(""), placeholder: "Message", canSend: false, onSend: {})
+                .attachmentTray(tray ? Color.red.frame(width: 300, height: 60) : nil)
+            let host = NSHostingView(rootView: composer.frame(width: 480).fixedSize(horizontal: false, vertical: true))
+            host.frame = NSRect(x: 0, y: 0, width: 480, height: host.fittingSize.height)
+            let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = host
+            defer { window.contentView = nil }
+            host.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(100))
+            host.layoutSubtreeIfNeeded()
+            let field = try XCTUnwrap(host.allDescendants.first { view in
+                (view as? NSTextField)?.isEditable == true || (view as? NSTextView)?.isEditable == true
+            }, "没找到输入框")
+            return (field.convert(field.bounds, to: host), host.bounds)
+        }
+        let bare = try await frames(tray: false)
+        let withTray = try await frames(tray: true)
+        XCTAssertEqual(withTray.field.minX, bare.field.minX, accuracy: 0.5)
+        XCTAssertEqual(withTray.field.width, bare.field.width, accuracy: 0.5)
+        XCTAssertEqual(withTray.field.height, bare.field.height, accuracy: 0.5)
+        XCTAssertEqual(withTray.card.height - bare.card.height, 60 + 8 - 4, accuracy: 1,
+                       "卡片多出附件那一排（加间距、减去往上收的 4pt）")
+    }
+
     private func source() throws -> String {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()   // UDesignKitTests
@@ -50,5 +81,9 @@ final class UDAgentComposerTests: XCTestCase {
             .appendingPathComponent("Sources/UDesignKit/Comms/UDAgentComposer.swift")
         return try String(contentsOf: url, encoding: .utf8)
     }
+}
+
+private extension NSView {
+    var allDescendants: [NSView] { subviews.flatMap { [$0] + $0.allDescendants } }
 }
 #endif
