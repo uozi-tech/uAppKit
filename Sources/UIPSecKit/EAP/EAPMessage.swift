@@ -14,7 +14,7 @@ struct EAPMessage {
         code = try r.u8()
         id = try r.u8()
         let length = Int(try r.u16())
-        guard length >= 4, length <= bytes.count else { throw IKEv2Error.malformed("EAP 长度") }
+        guard length >= 4, length <= bytes.count else { throw IPSecError.malformed("EAP 长度") }
         if length > 4 {
             type = try r.u8()
             data = Array(bytes[5..<length])
@@ -46,7 +46,7 @@ enum MSCHAPv2Exchange {
             let msID = try r.u8()
             _ = try r.u16()
             let valueSize = Int(try r.u8())
-            guard valueSize == 16 else { throw IKEv2Error.malformed("MSCHAPv2 挑战长度 \(valueSize)") }
+            guard valueSize == 16 else { throw IPSecError.malformed("MSCHAPv2 挑战长度 \(valueSize)") }
             let authenticatorChallenge = try r.take(16)
             let peerChallenge = randomBytes(16)
             let challengeHash = MSCHAPv2.challengeHash(peerChallenge: peerChallenge,
@@ -66,12 +66,12 @@ enum MSCHAPv2Exchange {
             // "S=<40 个十六进制> M=…"：先核服务器知道密码，再确认。
             let text = String(decoding: message.data.dropFirst(4), as: UTF8.self)
             guard let expected = state.expectedAuthenticatorResponse,
-                  text.uppercased().hasPrefix(expected.uppercased()) else { throw IKEv2Error.peerAuthenticationFailed }
+                  text.uppercased().hasPrefix(expected.uppercased()) else { throw IPSecError.peerAuthenticationFailed }
             return (EAPMessage.response(id: message.id, type: EAPMessage.mschapv2, data: [success]), state)
         case failure:
-            throw IKEv2Error.eapFailed
+            throw IPSecError.eapFailed
         default:
-            throw IKEv2Error.malformed("MSCHAPv2 操作码 \(opCode)")
+            throw IPSecError.malformed("MSCHAPv2 操作码 \(opCode)")
         }
     }
 }

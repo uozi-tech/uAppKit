@@ -109,14 +109,14 @@ enum IKEv2Certificates {
         }
         var error: Unmanaged<CFError>?
         guard let signature = SecKeyCreateSignature(key, algorithm, Data(octets) as CFData, &error) as Data? else {
-            throw IKEv2Error.malformed("证书私钥签名失败：\(error?.takeRetainedValue().localizedDescription ?? "?")")
+            throw IPSecError.malformed("证书私钥签名失败：\(error?.takeRetainedValue().localizedDescription ?? "?")")
         }
         return (14, [UInt8(identifier.count)] + identifier + Array(signature))
     }
 
     /// 核服务器的签名 AUTH。
     static func verify(method: UInt8, data: [UInt8], octets: [UInt8], certificate: SecCertificate) throws {
-        guard let key = SecCertificateCopyKey(certificate) else { throw IKEv2Error.peerAuthenticationFailed }
+        guard let key = SecCertificateCopyKey(certificate) else { throw IPSecError.peerAuthenticationFailed }
         let algorithm: SecKeyAlgorithm
         var signature = data
         switch method {
@@ -128,19 +128,19 @@ enum IKEv2Certificates {
                          11: .ecdsaSignatureMessageX962SHA512][method]!
             signature = try derECDSASignature(raw: data)
         case 14:
-            guard let length = data.first, data.count > 1 + Int(length) else { throw IKEv2Error.peerAuthenticationFailed }
+            guard let length = data.first, data.count > 1 + Int(length) else { throw IPSecError.peerAuthenticationFailed }
             let identifier = Array(data[1...Int(length)])
             signature = Array(data[(1 + Int(length))...])
             guard let mapped = AlgorithmIdentifier.algorithm(for: identifier) else {
-                throw IKEv2Error.unsupportedAuthenticationMethod(method)
+                throw IPSecError.unsupportedAuthenticationMethod(method)
             }
             algorithm = mapped
         default:
-            throw IKEv2Error.unsupportedAuthenticationMethod(method)
+            throw IPSecError.unsupportedAuthenticationMethod(method)
         }
         var error: Unmanaged<CFError>?
         guard SecKeyVerifySignature(key, algorithm, Data(octets) as CFData, Data(signature) as CFData, &error) else {
-            throw IKEv2Error.peerAuthenticationFailed
+            throw IPSecError.peerAuthenticationFailed
         }
     }
 
@@ -189,7 +189,7 @@ enum IKEv2Certificates {
     }
 
     private static func derECDSASignature(raw: [UInt8]) throws -> [UInt8] {
-        guard raw.count >= 2, raw.count % 2 == 0 else { throw IKEv2Error.peerAuthenticationFailed }
+        guard raw.count >= 2, raw.count % 2 == 0 else { throw IPSecError.peerAuthenticationFailed }
         func integer(_ bytes: ArraySlice<UInt8>) -> [UInt8] {
             var value = Array(bytes.drop { $0 == 0 })
             if value.isEmpty { value = [0] }

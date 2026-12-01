@@ -10,7 +10,7 @@ public final class IPSecTunnel: @unchecked Sendable {
     public enum State: Sendable, Equatable {
         case connecting
         case established(IPSecTunnelParameters)
-        case closed(IKEv2Error?)
+        case closed(IPSecError?)
     }
 
     private let stack: LwIPStack
@@ -19,14 +19,14 @@ public final class IPSecTunnel: @unchecked Sendable {
     private let ikePort: Int
     private let nattPort: Int
     private var channel: (any Channel)?
-    private var session: IKEv2Session?
+    private var session: (any IPSecKeyExchange)?
     private var interface: LwIPInterface?
     /// 入方向 SPI → SA；出方向用最新装上的那个。
     private var inboundSAs: [UInt32: ESPSecurityAssociation] = [:]
     private var outboundSA: ESPSecurityAssociation?
     private var keepalive: RepeatedTask?
     private var establishPromise: EventLoopPromise<IPSecTunnelParameters>?
-    private var closedPromise: EventLoopPromise<IKEv2Error?>
+    private var closedPromise: EventLoopPromise<IPSecError?>
     private(set) var state: State = .connecting
     /// 最后一条连接收尾后这么久没有新连接就断开（`nil` 不自动断）。
     private let idleTimeout: Duration?
@@ -34,7 +34,7 @@ public final class IPSecTunnel: @unchecked Sendable {
     /// 隧道没结束前自己持有自己（像一条连接：没人引用也照常运行，直到关闭、空闲断开或被对端删除）。
     private var retainSelf: IPSecTunnel?
 
-    private init(stack: LwIPStack, configuration: IKEv2SessionConfiguration, idleTimeout: Duration?, logger: Logger) {
+    private init(stack: LwIPStack, configuration: IPSecConfiguration, idleTimeout: Duration?, logger: Logger) {
         self.stack = stack
         server = configuration.server
         ikePort = configuration.server.port ?? 500
@@ -48,6 +48,13 @@ public final class IPSecTunnel: @unchecked Sendable {
     ///
     /// `idleTimeout`：经隧道的 TCP 连接全部收尾（或建好后一直没人连）这么久后自动断开。
     public static func establish(_ configuration: IKEv2SessionConfiguration, timeout: Duration = .seconds(30),
+                                 idleTimeout: Duration? = nil,
+                                 logger: Logger = Logger(label: "UIPSecKit.tunnel"),
+                                 stack: LwIPStack = .shared) async throws -> IPSecTunnel {
+        try await establish(.ikev2(configuration), timeout: timeout, idleTimeout: idleTimeout, logger: logger, stack: stack)
+    }
+
+    public static func establish(_ configuration: IPSecConfiguration, timeout: Duration = .seconds(30),
                                  idleTimeout: Duration? = nil,
                                  logger: Logger = Logger(label: "UIPSecKit.tunnel"),
                                  stack: LwIPStack = .shared) async throws -> IPSecTunnel {
@@ -66,9 +73,14 @@ public final class IPSecTunnel: @unchecked Sendable {
             tunnel.retainSelf = tunnel
             let promise = loop.makePromise(of: IPSecTunnelParameters.self)
             tunnel.establishPromise = promise
-            let session = IKEv2Session(configuration: configuration, eventLoop: loop, logger: logger,
-                                       send: { [weak tunnel] bytes, natt in tunnel?.sendIKE(bytes, natt: natt) },
-                                       events: { [weak tunnel] event in tunnel?.handle(event) })
+            let send: ([UInt8], Bool) -> Void = { [weak tunnel] bytes, natt in tunnel?.sendIKE(bytes, natt: natt) }
+            let events: (IPSecKeyExchangeEvent) -> Void = { [weak tunnel] event in tunnel?.handle(event) }
+            let session: any IPSecKeyExchange = switch configuration {
+            case .ikev2(let ikev2):
+                IKEv2Session(configuration: ikev2, eventLoop: loop, logger: logger, send: send, events: events)
+            case .ikev1(let ikev1):
+                IKEv1Session(configuration: ikev1, eventLoop: loop, logger: logger, send: send, events: events)
+            }
             tunnel.session = session
             session.start()
             let deadline = loop.scheduleTask(in: TimeAmount(timeout)) { [weak tunnel] in
@@ -86,7 +98,7 @@ public final class IPSecTunnel: @unchecked Sendable {
         return tunnel
     }
 
-    /// 隧道里的网络接口；隧道断了抛 `IKEv2Error`。
+    /// 隧道里的网络接口；隧道断了抛 `IPSecError`。
     public func currentInterface() async throws -> LwIPInterface {
         try await stack.eventLoop.submit { [self] in
             guard case .established = state, let interface else { throw closedError }
@@ -106,11 +118,14 @@ public final class IPSecTunnel: @unchecked Sendable {
 
     private let closedLock = NSLock()
     private var closedFlag = false
+    private var installedCount = 0
+    /// 一共装过几个 ESP SA（第一个加上每次重协商；测试用来确认重协商真的发生了）。
+    var installedChildSACount: Int { closedLock.withLock { installedCount } }
     /// 隧道已经结束（任意线程可读）。
     public var isClosed: Bool { closedLock.withLock { closedFlag } }
 
     /// 隧道结束时完成（`nil` 是本端主动关的）。
-    public var closed: EventLoopFuture<IKEv2Error?> { closedPromise.futureResult }
+    public var closed: EventLoopFuture<IPSecError?> { closedPromise.futureResult }
 
     /// 经 VPN 推下来的 DNS 解析主机名。没有推 DNS 时抛 `LwIPDialError.unresolvedHost`。
     public func resolve(_ host: String) async throws -> IPv4Address {
@@ -130,14 +145,14 @@ public final class IPSecTunnel: @unchecked Sendable {
         }.get()
     }
 
-    private var closedError: IKEv2Error {
+    private var closedError: IPSecError {
         if case .closed(let error?) = state { return error }
         return .deletedByPeer
     }
 
     // MARK: - lwIP 线程上
 
-    private func handle(_ event: IKEv2Session.Event) {
+    private func handle(_ event: IPSecKeyExchangeEvent) {
         switch event {
         case .established(let parameters):
             do {
@@ -159,6 +174,7 @@ public final class IPSecTunnel: @unchecked Sendable {
         case .childSAInstalled(let sa):
             inboundSAs[sa.inbound.spi] = sa
             outboundSA = sa
+            closedLock.withLock { installedCount += 1 }
         case .childSARemoved(let inboundSPI):
             let removed = inboundSAs.removeValue(forKey: inboundSPI)
             if let removed, removed === outboundSA {
@@ -181,7 +197,7 @@ public final class IPSecTunnel: @unchecked Sendable {
         }
     }
 
-    private func shutdown(_ error: IKEv2Error?) {
+    private func shutdown(_ error: IPSecError?) {
         if case .closed = state { return }
         state = .closed(error)
         closedLock.withLock { closedFlag = true }

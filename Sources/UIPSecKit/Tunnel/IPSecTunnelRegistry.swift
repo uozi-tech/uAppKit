@@ -21,7 +21,7 @@ public actor IPSecTunnelRegistry {
     /// 经隧道 `key` 拨号的 `SSHDialer`。`key` 要能区分会影响协商的设置（例如 VPN 配置的 ID 加上它的修改时间）：
     /// 设置改了 key 就变，旧隧道空闲后自己断开。`configuration` 在需要新建隧道时才调（可以在这里读钥匙串）。
     public nonisolated func dialer(key: String, idleTimeout: Duration = .seconds(30),
-                                   configuration: @escaping @Sendable () async throws -> IKEv2SessionConfiguration)
+                                   configuration: @escaping @Sendable () async throws -> IPSecConfiguration)
         -> LwIPTCPDialer {
         LwIPTCPDialer(interface: { [self] in
             try await interface(key: key, idleTimeout: idleTimeout, configuration: configuration)
@@ -32,7 +32,7 @@ public actor IPSecTunnelRegistry {
 
     /// 取（必要时新建）`key` 的隧道。
     public func tunnel(key: String, idleTimeout: Duration = .seconds(30),
-                       configuration: @escaping @Sendable () async throws -> IKEv2SessionConfiguration)
+                       configuration: @escaping @Sendable () async throws -> IPSecConfiguration)
         async throws -> IPSecTunnel {
         switch entries[key] {
         case .ready(let tunnel):
@@ -78,7 +78,7 @@ public actor IPSecTunnelRegistry {
     }
 
     private func interface(key: String, idleTimeout: Duration,
-                           configuration: @escaping @Sendable () async throws -> IKEv2SessionConfiguration)
+                           configuration: @escaping @Sendable () async throws -> IPSecConfiguration)
         async throws -> LwIPInterface {
         // 拿到的隧道可能恰好在这时空闲断开：换一条新的再试一次。
         for attempt in 0..<2 {
@@ -89,12 +89,12 @@ public actor IPSecTunnelRegistry {
                 forget(key: key, tunnel: tunnel)
             }
         }
-        throw IKEv2Error.deletedByPeer
+        throw IPSecError.deletedByPeer
     }
 
     /// 主机名先问 VPN 推下来的 DNS（内网名字只有它认识）；VPN 没推 DNS、或推的 DNS 不回话，退到系统解析。
     private func resolve(_ host: String, key: String, idleTimeout: Duration,
-                         configuration: @escaping @Sendable () async throws -> IKEv2SessionConfiguration)
+                         configuration: @escaping @Sendable () async throws -> IPSecConfiguration)
         async throws -> IPv4Address {
         let tunnel = try await tunnel(key: key, idleTimeout: idleTimeout, configuration: configuration)
         do {

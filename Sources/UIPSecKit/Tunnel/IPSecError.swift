@@ -1,5 +1,5 @@
-/// IKE 协商失败的原因。给用户看的文字在 `IPSecTunnelError`（隧道层）里组。
-public enum IKEv2Error: Error, Sendable, Equatable {
+/// IPsec 隧道（IKEv2 / IKEv1 协商与之后）失败的原因。
+public enum IPSecError: Error, Sendable, Equatable {
     /// 服务器一直没回应（地址 / 端口不对，或 UDP 500 / 4500 被挡）。
     case noResponse
     /// 服务器不接受我们提的任何算法组合。

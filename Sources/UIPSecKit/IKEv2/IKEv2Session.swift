@@ -56,16 +56,8 @@ public struct IPSecTunnelParameters: Sendable, Equatable {
 ///
 /// 为了让 ESP 一律走 UDP 4500（App 没有原始套接字发不了裸 ESP），NAT_DETECTION_SOURCE_IP 故意填随机值，
 /// 服务器就认为我们在 NAT 后面（strongSwan 的 `encap=yes` 是同一个办法）。
-final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
-    enum Event {
-        case established(IPSecTunnelParameters)
-        /// 装上一个新的 CHILD SA（第一个、或重协商出来的）。出方向从此用它。
-        case childSAInstalled(ESPSecurityAssociation)
-        /// 删掉入方向 SPI 为它的那个 CHILD SA。
-        case childSARemoved(inboundSPI: UInt32)
-        /// IKE SA 结束（`nil` 是本端正常关闭）。
-        case terminated(IKEv2Error?)
-    }
+final class IKEv2Session: IPSecKeyExchange, @unchecked Sendable {  // 只在 eventLoop 上用
+    typealias Event = IPSecKeyExchangeEvent
 
     private let configuration: IKEv2SessionConfiguration
     private let eventLoop: any EventLoop
@@ -207,7 +199,7 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
         guard case .initSent(let state) = phase else { return }
         if let cookieNotify = payloads.notifies(IKEv2NotifyType.cookie).first {
             // 服务器要求先回带 cookie 的 IKE_SA_INIT（防 DoS），同一个 SPI 重来一遍。
-            guard cookie == nil else { throw IKEv2Error.malformed("重复的 COOKIE") }
+            guard cookie == nil else { throw IPSecError.malformed("重复的 COOKIE") }
             cookie = cookieNotify.data
             sendInit()
             return
@@ -215,7 +207,7 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
         if let invalidKE = payloads.notifies(IKEv2NotifyType.invalidKEPayload).first {
             var reader = ByteReader(invalidKE.data)
             guard let wanted = DHGroup(rawValue: try reader.u16()), wanted != dhGroup else {
-                throw IKEv2Error.noProposalChosen
+                throw IPSecError.noProposalChosen
             }
             logger.debug("服务器要 DH 组 \(wanted.rawValue)，重发 IKE_SA_INIT")
             dhGroup = wanted
@@ -224,12 +216,12 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
             return
         }
         if let error = payloads.firstErrorNotify {
-            throw error.type == IKEv2NotifyType.noProposalChosen ? IKEv2Error.noProposalChosen : IKEv2Error.notify(error.type)
+            throw error.type == IKEv2NotifyType.noProposalChosen ? IPSecError.noProposalChosen : IPSecError.notify(error.type)
         }
         let suite = try IKEv2Proposals.selectedIKE(payloads.sa)
         guard let ke = payloads.ke, ke.group == state.keyPair.group.rawValue, let nonceR = payloads.nonce,
               (16...256).contains(nonceR.count), header.responderSPI != 0 else {
-            throw IKEv2Error.malformed("IKE_SA_INIT 回复缺载荷")
+            throw IPSecError.malformed("IKE_SA_INIT 回复缺载荷")
         }
         let shared = try state.keyPair.sharedSecret(peerPublicValue: ke.data)
         spiR = header.responderSPI
@@ -281,7 +273,7 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
     }
 
     private func authPayload(signedOctets: [UInt8]) throws -> IKEv2Payload {
-        guard let keys else { throw IKEv2Error.malformed("还没有密钥") }
+        guard let keys else { throw IPSecError.malformed("还没有密钥") }
         switch configuration.authentication {
         case .presharedKey(let secret):
             return .auth(method: 2, data: sharedKeyAuth(secret: secret, octets: signedOctets, keys: keys))
@@ -289,7 +281,7 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
             let (method, data) = try IKEv2Certificates.sign(signedOctets, with: identity.privateKey)
             return .auth(method: method, data: data)
         case .eapMSCHAPv2:
-            throw IKEv2Error.malformed("EAP 的 AUTH 要等 MSK")
+            throw IPSecError.malformed("EAP 的 AUTH 要等 MSK")
         }
     }
 
@@ -301,12 +293,12 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
     private func throwIfError(_ payloads: [IKEv2Payload]) throws {
         guard let error = payloads.firstErrorNotify else { return }
         switch error.type {
-        case IKEv2NotifyType.authenticationFailed: throw usesEAP ? IKEv2Error.eapFailed : IKEv2Error.authenticationFailed
-        case IKEv2NotifyType.noProposalChosen: throw IKEv2Error.noProposalChosen
-        case IKEv2NotifyType.tsUnacceptable: throw IKEv2Error.trafficSelectorsUnacceptable
+        case IKEv2NotifyType.authenticationFailed: throw usesEAP ? IPSecError.eapFailed : IPSecError.authenticationFailed
+        case IKEv2NotifyType.noProposalChosen: throw IPSecError.noProposalChosen
+        case IKEv2NotifyType.tsUnacceptable: throw IPSecError.trafficSelectorsUnacceptable
         case IKEv2NotifyType.internalAddressFailure, IKEv2NotifyType.failedCPRequired:
-            throw IKEv2Error.noVirtualAddress
-        default: throw IKEv2Error.notify(error.type)
+            throw IPSecError.noVirtualAddress
+        default: throw IPSecError.notify(error.type)
         }
     }
 
@@ -319,10 +311,10 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
         }
         try throwIfError(payloads)
         guard let idr = payloads.idr ?? state.peerID, let auth = payloads.auth else {
-            throw IKEv2Error.malformed("IKE_AUTH 回复缺 IDr / AUTH")
+            throw IPSecError.malformed("IKE_AUTH 回复缺 IDr / AUTH")
         }
         if let expected = configuration.remoteID, expected != idr {
-            throw IKEv2Error.peerIdentityMismatch(expected: describe(expected), actual: describe(idr))
+            throw IPSecError.peerIdentityMismatch(expected: describe(expected), actual: describe(idr))
         }
         let octets = state.peerOctets(keys, id: idr)
         if auth.method == 2 {
@@ -331,12 +323,12 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
             switch configuration.authentication {
             case .presharedKey(let psk): secret = psk
             case .eapMSCHAPv2 where state.serverAuthenticated:
-                guard let msk = state.eap.msk else { throw IKEv2Error.peerAuthenticationFailed }
+                guard let msk = state.eap.msk else { throw IPSecError.peerAuthenticationFailed }
                 secret = msk
-            default: throw IKEv2Error.unsupportedAuthenticationMethod(2)
+            default: throw IPSecError.unsupportedAuthenticationMethod(2)
             }
             guard constantTimeEqual(sharedKeyAuth(secret: secret, octets: octets, keys: keys), auth.data) else {
-                throw IKEv2Error.peerAuthenticationFailed
+                throw IPSecError.peerAuthenticationFailed
             }
             try finishAuth(payloads: payloads, state: state)
             return
@@ -344,7 +336,7 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
         // 证书签名：先核签名，再（在别的线程上）评估证书链，可能还要问用户。
         let chain = payloads.certificates.filter { $0.encoding == 4 }
             .compactMap { SecCertificateCreateWithData(nil, Data($0.data) as CFData) }
-        guard let leaf = chain.first else { throw IKEv2Error.missingServerCertificate }
+        guard let leaf = chain.first else { throw IPSecError.missingServerCertificate }
         try IKEv2Certificates.verify(method: auth.method, data: auth.data, octets: octets, certificate: leaf)
         let expected = configuration.remoteID
             ?? configuration.serverName.map(IKEv2Identification.init(text:))
@@ -354,7 +346,7 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
                 next.serverAuthenticated = true
                 next.peerID = idr
                 phase = .authSent(next)
-                guard let eap = payloads.eap else { throw IKEv2Error.malformed("EAP 回复缺 EAP 载荷") }
+                guard let eap = payloads.eap else { throw IPSecError.malformed("EAP 回复缺 EAP 载荷") }
                 try handleEAP(eap, state: next)
             } else {
                 try finishAuth(payloads: payloads, state: state)
@@ -391,7 +383,7 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
     private func runOnLoop(_ body: () throws -> Void) {
         do {
             try body()
-        } catch let error as IKEv2Error {
+        } catch let error as IPSecError {
             terminate(error)
         } catch {
             terminate(.malformed(String(describing: error)))
@@ -406,7 +398,7 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
         let message = try EAPMessage(packet)
         switch message.code {
         case EAPMessage.success:
-            guard let msk = state.eap.mskCandidate, let keys else { throw IKEv2Error.eapFailed }
+            guard let msk = state.eap.mskCandidate, let keys else { throw IPSecError.eapFailed }
             state.eap.msk = msk
             phase = .authSent(state)
             let auth = sharedKeyAuth(secret: msk, octets: state.ourOctets(keys, id: configuration.localID), keys: keys)
@@ -415,11 +407,11 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
             }
             return
         case EAPMessage.failure:
-            throw IKEv2Error.eapFailed
+            throw IPSecError.eapFailed
         case EAPMessage.request:
             break
         default:
-            throw IKEv2Error.malformed("EAP 码 \(message.code)")
+            throw IPSecError.malformed("EAP 码 \(message.code)")
         }
         let reply: [UInt8]
         switch message.type {
@@ -434,7 +426,7 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
             reply = EAPMessage.response(id: message.id, type: EAPMessage.notification, data: [])
         default:
             // 服务器先提了别的方法：回 Nak 要 MSCHAPv2（RFC 3748 §5.3.1）。
-            guard !state.eap.nakSent else { throw IKEv2Error.unsupportedEAPMethod(message.type) }
+            guard !state.eap.nakSent else { throw IPSecError.unsupportedEAPMethod(message.type) }
             state.eap.nakSent = true
             reply = EAPMessage.response(id: message.id, type: EAPMessage.nak, data: [EAPMessage.mschapv2])
         }
@@ -449,7 +441,7 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
         try throwIfError(payloads)
         guard let address = payloads.cp?.values(IKEv2Configuration.Attribute.internalIP4Address)
             .first(where: { $0.count == 4 }) else {
-            throw IKEv2Error.noVirtualAddress
+            throw IPSecError.noVirtualAddress
         }
         let dns = payloads.cp?.values(IKEv2Configuration.Attribute.internalIP4DNS)
             .filter { $0.count == 4 }.map { IPv4Address(bytes: $0) } ?? []
@@ -521,7 +513,7 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
             self.pending = nil
             do {
                 try pending.handler(header, payloads, bytes)
-            } catch let error as IKEv2Error {
+            } catch let error as IPSecError {
                 terminate(error)
             } catch {
                 terminate(.malformed(String(describing: error)))
@@ -614,14 +606,14 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
     /// 服务器发起的 CREATE_CHILD_SA：重协商 CHILD SA，或重协商 IKE SA。
     private func handleCreateChildSA(_ payloads: [IKEv2Payload]) throws -> ([IKEv2Payload], (() -> Void)?) {
         guard let keys, let proposals = payloads.sa, let nonceI = payloads.nonce else {
-            throw IKEv2Error.malformed("CREATE_CHILD_SA 缺载荷")
+            throw IPSecError.malformed("CREATE_CHILD_SA 缺载荷")
         }
         let nonceR = randomBytes(32)
         if proposals.first?.protocolID == IKEv2Proposal.protocolIKE {
             // 重协商 IKE SA：选一个我们支持的提议，用它的 DH 组回 KE。
             let (proposal, suite) = try chooseIKEProposal(proposals)
             guard let ke = payloads.ke, ke.group == suite.dh.rawValue, proposal.spi.count == 8 else {
-                throw IKEv2Error.malformed("IKE 重协商缺 KE")
+                throw IPSecError.malformed("IKE 重协商缺 KE")
             }
             let keyPair = suite.dh.makeKeyPair()
             let shared = try keyPair.sharedSecret(peerPublicValue: ke.data)
@@ -665,7 +657,7 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
                                         spi: ourSPIBytes, transforms: espTransforms(for: suite))]))
         reply.append(.nonce(nonceR))
         if let group = suite.dh {
-            guard let ke = payloads.ke, ke.group == group.rawValue else { throw IKEv2Error.malformed("缺 KE") }
+            guard let ke = payloads.ke, ke.group == group.rawValue else { throw IPSecError.malformed("缺 KE") }
             let keyPair = group.makeKeyPair()
             shared = try keyPair.sharedSecret(peerPublicValue: ke.data)
             reply.append(.ke(group: group.rawValue, data: keyPair.publicValue))
@@ -694,7 +686,7 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
                 return (proposal, IKESuite(encryption: encryption, prf: prf, integrity: integrity, dh: dh))
             }
         }
-        throw IKEv2Error.noProposalChosen
+        throw IPSecError.noProposalChosen
     }
 
     private func chooseESPProposal(_ proposals: [IKEv2Proposal]) throws -> (IKEv2Proposal, ESPSuite) {
@@ -713,7 +705,7 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
                 return (proposal, ESPSuite(encryption: encryption, integrity: integrity, dh: dh))
             }
         }
-        throw IKEv2Error.noProposalChosen
+        throw IPSecError.noProposalChosen
     }
 
     private func transforms(for suite: IKESuite) -> [IKEv2Transform] {
@@ -825,7 +817,7 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
         terminate(nil)
     }
 
-    private func terminate(_ error: IKEv2Error?) {
+    private func terminate(_ error: IPSecError?) {
         guard !isTerminated else { return }
         phase = .terminated
         pending?.timer?.cancel()

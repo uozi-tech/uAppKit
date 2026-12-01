@@ -25,6 +25,20 @@ if [ -f /pki/server.pem ]; then
   cp /pki/server.pem /etc/swanctl/x509/server.pem
   cp /pki/server.pk8.pem /etc/swanctl/private/server.pem
 fi
+# 测试里要用 Aggressive Mode + PSK（Cisco 客户端的老做法），strongSwan 作响应方默认拒绝。
+cat > /etc/strongswan.d/zz-uipsec.conf <<CONF
+charon {
+  i_dont_care_about_security_and_use_aggressive_mode_psk = yes
+  # 日志逐行写出：不然容器日志成块到，读不到最近的几行。
+  filelog {
+    stdout {
+      default = 1
+      ike = 2
+      flush_line = yes
+    }
+  }
+}
+CONF
 /usr/lib/ipsec/charon &
 for i in $(seq 1 50); do [ -S /var/run/charon.vici ] && break; sleep 0.2; done
 swanctl --load-all

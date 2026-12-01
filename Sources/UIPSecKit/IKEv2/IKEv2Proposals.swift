@@ -55,21 +55,21 @@ enum IKEv2Proposals {
     /// 服务器选回来的 IKE 提议：每类恰好一个变换，而且是我们提过的。
     static func selectedIKE(_ proposals: [IKEv2Proposal]?) throws -> IKESuite {
         guard let proposal = proposals?.first, proposals?.count == 1,
-              proposal.protocolID == IKEv2Proposal.protocolIKE else { throw IKEv2Error.invalidProposalReply }
+              proposal.protocolID == IKEv2Proposal.protocolIKE else { throw IPSecError.invalidProposalReply }
         let byKind = Dictionary(grouping: proposal.transforms, by: \.kind)
         guard let e = byKind[.encryption]?.only,
               let encryption = EncryptionAlgorithm(transformID: e.id, keyBits: e.keyLength.map(Int.init)),
               encryption != .tripleDES,
               let p = byKind[.prf]?.only, let prf = PRFAlgorithm(rawValue: p.id),
               let d = byKind[.dh]?.only, let dh = DHGroup(rawValue: d.id) else {
-            throw IKEv2Error.invalidProposalReply
+            throw IPSecError.invalidProposalReply
         }
         var integrity: IntegrityAlgorithm?
         if encryption.isAEAD {
-            guard byKind[.integrity] == nil || byKind[.integrity]?.only?.id == 0 else { throw IKEv2Error.invalidProposalReply }
+            guard byKind[.integrity] == nil || byKind[.integrity]?.only?.id == 0 else { throw IPSecError.invalidProposalReply }
         } else {
             guard let i = byKind[.integrity]?.only, let value = IntegrityAlgorithm(rawValue: i.id) else {
-                throw IKEv2Error.invalidProposalReply
+                throw IPSecError.invalidProposalReply
             }
             integrity = value
         }
@@ -80,18 +80,18 @@ enum IKEv2Proposals {
     static func selectedESP(_ proposals: [IKEv2Proposal]?) throws -> (suite: ESPSuite, peerSPI: UInt32) {
         guard let proposal = proposals?.first, proposals?.count == 1,
               proposal.protocolID == IKEv2Proposal.protocolESP, proposal.spi.count == 4 else {
-            throw IKEv2Error.invalidProposalReply
+            throw IPSecError.invalidProposalReply
         }
         let byKind = Dictionary(grouping: proposal.transforms, by: \.kind)
         guard let e = byKind[.encryption]?.only,
               let encryption = EncryptionAlgorithm(transformID: e.id, keyBits: e.keyLength.map(Int.init)),
-              encryption != .tripleDES else { throw IKEv2Error.invalidProposalReply }
+              encryption != .tripleDES else { throw IPSecError.invalidProposalReply }
         // 没开 ESN：服务器只能选「不用」（0）或不带。
-        if let esn = byKind[.esn]?.only, esn.id != 0 { throw IKEv2Error.invalidProposalReply }
+        if let esn = byKind[.esn]?.only, esn.id != 0 { throw IPSecError.invalidProposalReply }
         var integrity: IntegrityAlgorithm?
         if !encryption.isAEAD {
             guard let i = byKind[.integrity]?.only, let value = IntegrityAlgorithm(rawValue: i.id) else {
-                throw IKEv2Error.invalidProposalReply
+                throw IPSecError.invalidProposalReply
             }
             integrity = value
         }

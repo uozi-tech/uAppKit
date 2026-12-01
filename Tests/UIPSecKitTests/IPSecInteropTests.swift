@@ -84,7 +84,7 @@ final class IPSecInteropTests: XCTestCase {
         do {
             _ = try await IPSecTunnel.establish(try configuration(secret: "wrong"), timeout: .seconds(15))
             XCTFail("密钥错了还连上了")
-        } catch let error as IKEv2Error {
+        } catch let error as IPSecError {
             XCTAssertEqual(error, .authenticationFailed)
         }
     }
@@ -93,7 +93,7 @@ final class IPSecInteropTests: XCTestCase {
         do {
             _ = try await IPSecTunnel.establish(try configuration(remoteID: "other.test"), timeout: .seconds(15))
             XCTFail("服务器身份不对还连上了")
-        } catch let error as IKEv2Error {
+        } catch let error as IPSecError {
             // strongSwan 找不到 IDr 对应的配置时直接回 AUTHENTICATION_FAILED。
             XCTAssertTrue([.authenticationFailed, .peerIdentityMismatch(expected: "other.test", actual: "vpn.test")]
                 .contains(error), "\(error)")
@@ -113,6 +113,7 @@ final class IPSecInteropTests: XCTestCase {
             rounds += 1
             try await Task.sleep(for: .seconds(3))
         }
+        XCTAssertGreaterThanOrEqual(tunnel.installedChildSACount, 4, "服务器每 10 秒重协商 CHILD SA")
         // 新连接也要能建（用的是重协商出来的 SA）。
         let second = try await connect(host: "172.30.0.10", dialer: dialer, id: "rekey")
         let ok = try await second.exec("echo ok")
@@ -127,10 +128,10 @@ final class IPSecInteropTests: XCTestCase {
     func testRegistrySharesAndClosesWhenIdle() async throws {
         let registry = IPSecTunnelRegistry()
         let configuration = try configuration()
-        let dialer = registry.dialer(key: "e2e", idleTimeout: .seconds(2)) { configuration }
+        let dialer = registry.dialer(key: "e2e", idleTimeout: .seconds(2)) { .ikev2(configuration) }
         let a = try await connect(host: "sshd.corp.test", dialer: dialer, id: "reg")
         let b = try await connect(host: "172.30.0.10", dialer: dialer, id: "reg")
-        let tunnel = try await registry.tunnel(key: "e2e") { configuration }
+        let tunnel = try await registry.tunnel(key: "e2e") { .ikev2(configuration) }
         let outA = try await a.exec("echo a")
         XCTAssertEqual(outA, "a\n")
         let outB = try await b.exec("echo b")
@@ -144,7 +145,7 @@ final class IPSecInteropTests: XCTestCase {
         let c = try await connect(host: "172.30.0.10", dialer: dialer, id: "reg")
         let outC = try await c.exec("echo c")
         XCTAssertEqual(outC, "c\n")
-        let rebuilt = try await registry.tunnel(key: "e2e") { configuration }
+        let rebuilt = try await registry.tunnel(key: "e2e") { .ikev2(configuration) }
         XCTAssertFalse(rebuilt === tunnel)
         await c.close()
         await registry.closeAll()
@@ -159,9 +160,9 @@ final class IPSecInteropTests: XCTestCase {
         configuration.deadPeerInterval = .seconds(2)
         let fast = configuration
         let registry = IPSecTunnelRegistry()
-        let dialer = registry.dialer(key: "restart", idleTimeout: .seconds(60)) { fast }
+        let dialer = registry.dialer(key: "restart", idleTimeout: .seconds(60)) { .ikev2(fast) }
         let client = try await connect(host: "172.30.0.10", dialer: dialer, id: "restart")
-        let tunnel = try await registry.tunnel(key: "restart") { fast }
+        let tunnel = try await registry.tunnel(key: "restart") { .ikev2(fast) }
         let outBefore = try await client.exec("echo before")
         XCTAssertEqual(outBefore, "before\n")
 
@@ -228,7 +229,7 @@ final class IPSecInteropTests: XCTestCase {
         do {
             _ = try await IPSecTunnel.establish(configuration, timeout: .seconds(15))
             XCTFail("密码错了还连上了")
-        } catch let error as IKEv2Error {
+        } catch let error as IPSecError {
             XCTAssertEqual(error, .eapFailed)
         }
     }
@@ -259,7 +260,7 @@ final class IPSecInteropTests: XCTestCase {
         do {
             _ = try await IPSecTunnel.establish(configuration, timeout: .seconds(15))
             XCTFail("不受信任的证书没拦住")
-        } catch IKEv2Error.serverCertificateRejected(let reported) {
+        } catch IPSecError.serverCertificateRejected(let reported) {
             problem = reported
         }
         let reported = try XCTUnwrap(problem)
@@ -294,10 +295,91 @@ final class IPSecInteropTests: XCTestCase {
         do {
             _ = try await IPSecTunnel.establish(configuration, timeout: .seconds(15))
             XCTFail("名字不对没拦住")
-        } catch IKEv2Error.serverCertificateRejected(let problem) {
+        } catch IPSecError.serverCertificateRejected(let problem) {
             XCTAssertNil(problem.untrustedReason)
             XCTAssertEqual(problem.expectedName, "other.example")
         }
+    }
+
+    // MARK: - Cisco IPSec（IKEv1，P3）
+
+    private func ikev1(mode: IKEv1SessionConfiguration.Mode = .aggressive, id: IKEv2Identification,
+                       secret: String, xauth: IKEv1SessionConfiguration.XAuth? = nil) throws -> IKEv1SessionConfiguration {
+        let env = try environment()
+        var configuration = IKEv1SessionConfiguration(server: try SocketAddress(ipAddress: env.host, port: env.ikePort),
+                                                      localID: id, presharedKey: Array(secret.utf8), xauth: xauth)
+        configuration.mode = mode
+        configuration.natTraversalPort = env.nattPort
+        configuration.initialRetransmit = .milliseconds(500)
+        configuration.retransmitCount = 3
+        return configuration
+    }
+
+    private var groupID: IKEv2Identification { IKEv2Identification(type: IKEv2Identification.keyID, data: Array("uterm-group".utf8)) }
+
+    /// 组名 + 组密码 + XAuth；服务器每 10 秒重协商 ESP SA、5 秒一次存活检测，30 秒里连接一直能用。
+    func testCiscoAggressiveModeWithXAuth() async throws {
+        let configuration = try ikev1(id: groupID, secret: "cisco-group-secret",
+                                      xauth: .init(username: "bob", password: "bob-pass"))
+        let tunnel = try await IPSecTunnel.establish(.ikev1(configuration))
+        let maybeParameters = await tunnel.parameters
+        let parameters = try XCTUnwrap(maybeParameters)
+        XCTAssertEqual(parameters.virtualAddress.value & 0xFFFF_FF00, IPv4Address(10, 99, 0, 0).value)
+        XCTAssertEqual(parameters.dnsServers, [IPv4Address(172, 30, 0, 2)])
+        let dialer = LwIPTCPDialer(interface: { try await tunnel.currentInterface() }, resolve: { try await tunnel.resolve($0) })
+        let client = try await connect(host: "sshd.corp.test", dialer: dialer, id: "cisco")
+        let started = ContinuousClock.now
+        var rounds = 0
+        while ContinuousClock.now - started < .seconds(30) {
+            let output = try await client.exec("echo cisco-\(rounds)")
+            XCTAssertEqual(output, "cisco-\(rounds)\n")
+            rounds += 1
+            try await Task.sleep(for: .seconds(3))
+        }
+        let big = try await client.target.executeCommand("head -c 4194304 /dev/urandom")
+        XCTAssertEqual(big.readableBytes, 4_194_304)
+        XCTAssertFalse(tunnel.isClosed)
+        XCTAssertGreaterThanOrEqual(tunnel.installedChildSACount, 3, "服务器每 10 秒重协商一次")
+        await client.close()
+        await tunnel.close()
+    }
+
+    func testCiscoWrongGroupSecretFails() async throws {
+        let configuration = try ikev1(id: groupID, secret: "wrong", xauth: .init(username: "bob", password: "bob-pass"))
+        do {
+            _ = try await IPSecTunnel.establish(.ikev1(configuration), timeout: .seconds(20))
+            XCTFail("组密码错了还连上了")
+        } catch let error as IPSecError {
+            XCTAssertEqual(error, .authenticationFailed)
+        }
+    }
+
+    func testCiscoWrongXAuthPasswordFails() async throws {
+        let configuration = try ikev1(id: groupID, secret: "cisco-group-secret",
+                                      xauth: .init(username: "bob", password: "wrong"))
+        do {
+            _ = try await IPSecTunnel.establish(.ikev1(configuration), timeout: .seconds(20))
+            XCTFail("XAuth 密码错了还连上了")
+        } catch let error as IPSecError {
+            XCTAssertEqual(error, .authenticationFailed)
+        }
+    }
+
+    func testIKEv1MainMode() async throws {
+        var configuration = try ikev1(mode: .main, id: IKEv2Identification(text: "main@test"), secret: "main-mode-secret")
+        // 客户端也重协商一次（20 秒的寿命，17 秒时换）。
+        configuration.childLifetime = .seconds(20)
+        let tunnel = try await IPSecTunnel.establish(.ikev1(configuration))
+        let dialer = LwIPTCPDialer(interface: { try await tunnel.currentInterface() })
+        let client = try await connect(host: "172.30.0.10", dialer: dialer, id: "main")
+        for round in 0..<8 {
+            let output = try await client.exec("echo main-\(round)")
+            XCTAssertEqual(output, "main-\(round)\n")
+            try await Task.sleep(for: .seconds(3))
+        }
+        XCTAssertGreaterThanOrEqual(tunnel.installedChildSACount, 2, "客户端 17 秒时自己重协商")
+        await client.close()
+        await tunnel.close()
     }
 }
 
