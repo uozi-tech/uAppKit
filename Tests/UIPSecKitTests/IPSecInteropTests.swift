@@ -247,7 +247,9 @@ final class IPSecInteropTests: XCTestCase {
     }
 
     func testWrongP12PasswordIsReported() throws {
-        XCTAssertThrowsError(try IKEv2ClientIdentity.pkcs12(try pki("client.p12"), password: "wrong")) {
+        // 先读文件：没设证书目录时 `pki` 抛的 XCTSkip 不能被下面的断言当成「导入出错」吞掉。
+        let p12 = try pki("client.p12")
+        XCTAssertThrowsError(try IKEv2ClientIdentity.pkcs12(p12, password: "wrong")) {
             XCTAssertEqual($0 as? IKEv2ClientIdentity.ImportError, .wrongPassword)
         }
     }
