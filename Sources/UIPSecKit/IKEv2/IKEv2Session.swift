@@ -1,11 +1,17 @@
 import Crypto
+import Foundation
+import Security
 import Logging
 import NIOCore
 
 /// IKEv2 的认证方式（这一端怎么证明自己）。
 public enum IKEv2Authentication: Sendable {
-    /// 预共享密钥（AUTH 方法 2）。
+    /// 预共享密钥（AUTH 方法 2）。服务器通常也用同一个密钥证明自己。
     case presharedKey([UInt8])
+    /// 客户端证书签名（RFC 7427）。服务器用证书证明自己。
+    case certificate(IKEv2ClientIdentity)
+    /// 用户名 + 密码（EAP-MSCHAPv2）。服务器先用证书证明自己。
+    case eapMSCHAPv2(username: String, password: String)
 }
 
 /// 一条 IKEv2 隧道的协商参数。
@@ -18,6 +24,10 @@ public struct IKEv2SessionConfiguration: Sendable {
     /// 设了就在 IKE_AUTH 里带 IDr 请求、并核对服务器回的 IDr。
     public var remoteID: IKEv2Identification?
     public var authentication: IKEv2Authentication
+    /// 服务器用证书证明自己时怎么信它。
+    public var serverTrust = IKEv2ServerTrust()
+    /// 没设 `remoteID` 时，服务器证书上要有这个名字（用户填的服务器地址）。
+    public var serverName: String?
     /// 单次请求的重传：第 n 次等 `initialRetransmit × 2^n`，共 `retransmitCount` 次后判定没有回应。
     public var initialRetransmit: TimeAmount = .milliseconds(1000)
     public var retransmitCount: Int = 5
@@ -116,6 +126,28 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
         var initRequest: [UInt8]
         var initResponse: [UInt8]
         var childSPI: UInt32
+        /// 服务器已经用证书或 PSK 证明了自己（EAP 的第一轮回复里）。
+        var serverAuthenticated = false
+        /// 第一轮回复里的 IDr（EAP 最后一轮回复不再带）。
+        var peerID: IKEv2Identification?
+        var eap = EAPState()
+
+        /// 我们签的：IKE_SA_INIT 请求 | Nr | prf(SK_pi, IDi)。
+        func ourOctets(_ keys: IKESAKeys, id: IKEv2Identification) -> [UInt8] {
+            initRequest + nonceR + keys.suite.prf(key: keys.skPi, data: id.body)
+        }
+
+        /// 服务器签的：IKE_SA_INIT 回复 | Ni | prf(SK_pr, IDr)。
+        func peerOctets(_ keys: IKESAKeys, id: IKEv2Identification) -> [UInt8] {
+            initResponse + nonceI + keys.suite.prf(key: keys.skPr, data: id.body)
+        }
+    }
+
+    struct EAPState {
+        var msk: [UInt8]?
+        var expectedAuthenticatorResponse: String?
+        var mskCandidate: [UInt8]?
+        var nakSent = false
     }
 
     private struct ChildSARecord {
@@ -158,6 +190,8 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
             .notify(IKEv2Notify(type: IKEv2NotifyType.natDetectionSourceIP, data: randomBytes(20))),
             .notify(IKEv2Notify(type: IKEv2NotifyType.natDetectionDestinationIP,
                                 data: natHash(spiI: spiI, spiR: 0, address: configuration.server))),
+            // RFC 7427：我们能核 SHA-256 / 384 / 512 的签名（服务器据此用方法 14）。
+            .notify(IKEv2Notify(type: IKEv2NotifyType.signatureHashAlgorithms, data: [0, 2, 0, 3, 0, 4])),
         ]
         let header = IKEv2Header(initiatorSPI: spiI, responderSPI: 0, exchange: .ikeSAInit,
                                  flags: IKEv2Header.flagInitiator, messageID: 0)
@@ -207,15 +241,29 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
                                initResponse: raw, childSPI: UInt32.random(in: 0x100 ... .max)))
     }
 
+    private var usesEAP: Bool { if case .eapMSCHAPv2 = configuration.authentication { true } else { false } }
+
     private func sendAuth(_ state: AuthState) throws {
         guard let keys else { return }
         let idi = configuration.localID
-        let auth = try authPayload(signedOctets: state.initRequest + state.nonceR
-                                   + keys.suite.prf(key: keys.skPi, data: idi.body))
         var payloads: [IKEv2Payload] = [.idi(idi)]
+        switch configuration.authentication {
+        case .presharedKey:
+            break
+        case .certificate(let identity):
+            payloads += identity.certificates.map { .cert(encoding: 4, data: Array(SecCertificateCopyData($0) as Data)) }
+        case .eapMSCHAPv2:
+            break
+        }
+        if case .presharedKey = configuration.authentication {} else {
+            // 不发 CERTREQ 的话 strongSwan 默认（send_cert = ifasked）不发证书。
+            payloads.append(.certreq(encoding: 4,
+                                     data: IKEv2Certificates.certificateRequestHashes(anchors: configuration.serverTrust.anchors)))
+        }
         if let remoteID = configuration.remoteID { payloads.append(.idr(remoteID)) }
+        // EAP 时第一轮不带 AUTH（RFC 7296 §2.16）。
+        if !usesEAP { payloads.append(try authPayload(signedOctets: state.ourOctets(keys, id: idi))) }
         payloads += [
-            auth,
             .cp(IKEv2Configuration(type: IKEv2Configuration.request, attributes: [
                 .init(type: IKEv2Configuration.Attribute.internalIP4Address, value: []),
                 .init(type: IKEv2Configuration.Attribute.internalIP4DNS, value: []),
@@ -236,36 +284,169 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
         guard let keys else { throw IKEv2Error.malformed("还没有密钥") }
         switch configuration.authentication {
         case .presharedKey(let secret):
-            let padKey = keys.suite.prf(key: secret, data: Array("Key Pad for IKEv2".utf8))
-            return .auth(method: 2, data: keys.suite.prf(key: padKey, data: signedOctets))
+            return .auth(method: 2, data: sharedKeyAuth(secret: secret, octets: signedOctets, keys: keys))
+        case .certificate(let identity):
+            let (method, data) = try IKEv2Certificates.sign(signedOctets, with: identity.privateKey)
+            return .auth(method: method, data: data)
+        case .eapMSCHAPv2:
+            throw IKEv2Error.malformed("EAP 的 AUTH 要等 MSK")
         }
     }
 
+    private func sharedKeyAuth(secret: [UInt8], octets: [UInt8], keys: IKESAKeys) -> [UInt8] {
+        let padKey = keys.suite.prf(key: secret, data: Array("Key Pad for IKEv2".utf8))
+        return keys.suite.prf(key: padKey, data: octets)
+    }
+
+    private func throwIfError(_ payloads: [IKEv2Payload]) throws {
+        guard let error = payloads.firstErrorNotify else { return }
+        switch error.type {
+        case IKEv2NotifyType.authenticationFailed: throw usesEAP ? IKEv2Error.eapFailed : IKEv2Error.authenticationFailed
+        case IKEv2NotifyType.noProposalChosen: throw IKEv2Error.noProposalChosen
+        case IKEv2NotifyType.tsUnacceptable: throw IKEv2Error.trafficSelectorsUnacceptable
+        case IKEv2NotifyType.internalAddressFailure, IKEv2NotifyType.failedCPRequired:
+            throw IKEv2Error.noVirtualAddress
+        default: throw IKEv2Error.notify(error.type)
+        }
+    }
+
+    /// IKE_AUTH 的回复：先核服务器的身份与 AUTH；EAP 就接着走 EAP，否则建好。
     private func handleAuthResponse(payloads: [IKEv2Payload], state: AuthState) throws {
         guard let keys else { return }
-        if let error = payloads.firstErrorNotify {
-            switch error.type {
-            case IKEv2NotifyType.authenticationFailed: throw IKEv2Error.authenticationFailed
-            case IKEv2NotifyType.noProposalChosen: throw IKEv2Error.noProposalChosen
-            case IKEv2NotifyType.tsUnacceptable: throw IKEv2Error.trafficSelectorsUnacceptable
-            case IKEv2NotifyType.internalAddressFailure, IKEv2NotifyType.failedCPRequired:
-                throw IKEv2Error.noVirtualAddress
-            default: throw IKEv2Error.notify(error.type)
-            }
+        if usesEAP, payloads.firstErrorNotify == nil, let eap = payloads.eap, state.serverAuthenticated {
+            try handleEAP(eap, state: state)
+            return
         }
-        guard let idr = payloads.idr, let auth = payloads.auth else { throw IKEv2Error.malformed("IKE_AUTH 回复缺 IDr / AUTH") }
+        try throwIfError(payloads)
+        guard let idr = payloads.idr ?? state.peerID, let auth = payloads.auth else {
+            throw IKEv2Error.malformed("IKE_AUTH 回复缺 IDr / AUTH")
+        }
         if let expected = configuration.remoteID, expected != idr {
             throw IKEv2Error.peerIdentityMismatch(expected: describe(expected), actual: describe(idr))
         }
-        // 核服务器的 AUTH：它签的是 IKE_SA_INIT 回复 | Ni | prf(SK_pr, IDr)。
-        let signed = state.initResponse + state.nonceI + keys.suite.prf(key: keys.skPr, data: idr.body)
-        switch configuration.authentication {
-        case .presharedKey(let secret):
-            let padKey = keys.suite.prf(key: secret, data: Array("Key Pad for IKEv2".utf8))
-            guard auth.method == 2, constantTimeEqual(keys.suite.prf(key: padKey, data: signed), auth.data) else {
+        let octets = state.peerOctets(keys, id: idr)
+        if auth.method == 2 {
+            // 共享密钥：PSK，或 EAP 结束后的 MSK。
+            let secret: [UInt8]
+            switch configuration.authentication {
+            case .presharedKey(let psk): secret = psk
+            case .eapMSCHAPv2 where state.serverAuthenticated:
+                guard let msk = state.eap.msk else { throw IKEv2Error.peerAuthenticationFailed }
+                secret = msk
+            default: throw IKEv2Error.unsupportedAuthenticationMethod(2)
+            }
+            guard constantTimeEqual(sharedKeyAuth(secret: secret, octets: octets, keys: keys), auth.data) else {
                 throw IKEv2Error.peerAuthenticationFailed
             }
+            try finishAuth(payloads: payloads, state: state)
+            return
         }
+        // 证书签名：先核签名，再（在别的线程上）评估证书链，可能还要问用户。
+        let chain = payloads.certificates.filter { $0.encoding == 4 }
+            .compactMap { SecCertificateCreateWithData(nil, Data($0.data) as CFData) }
+        guard let leaf = chain.first else { throw IKEv2Error.missingServerCertificate }
+        try IKEv2Certificates.verify(method: auth.method, data: auth.data, octets: octets, certificate: leaf)
+        let expected = configuration.remoteID
+            ?? configuration.serverName.map(IKEv2Identification.init(text:))
+        checkServerCertificate(chain: chain, expected: expected) { [self] in
+            if usesEAP {
+                var next = state
+                next.serverAuthenticated = true
+                next.peerID = idr
+                phase = .authSent(next)
+                guard let eap = payloads.eap else { throw IKEv2Error.malformed("EAP 回复缺 EAP 载荷") }
+                try handleEAP(eap, state: next)
+            } else {
+                try finishAuth(payloads: payloads, state: state)
+            }
+        }
+    }
+
+    private func checkServerCertificate(chain: [SecCertificate], expected: IKEv2Identification?,
+                                        then continuation: @escaping () throws -> Void) {
+        let trust = configuration.serverTrust
+        let fingerprint = Array(SHA256.hash(data: SecCertificateCopyData(chain[0]) as Data))
+        if trust.pinnedFingerprints.contains(fingerprint) {
+            runOnLoop(continuation)
+            return
+        }
+        let boxed = UncheckedBox((chain, continuation))
+        Task.detached { [weak self] in
+            let problem = IKEv2Certificates.evaluate(chain: boxed.value.0, anchors: trust.anchors, expected: expected)
+            var decision = problem == nil
+            if let problem, let approve = trust.approve { decision = await approve(problem) }
+            let accepted = decision
+            guard let self else { return }
+            eventLoop.execute { [self] in
+                guard case .authSent = phase else { return }
+                if accepted {
+                    runOnLoop(boxed.value.1)
+                } else {
+                    terminate(.serverCertificateRejected(problem!))
+                }
+            }
+        }
+    }
+
+    private func runOnLoop(_ body: () throws -> Void) {
+        do {
+            try body()
+        } catch let error as IKEv2Error {
+            terminate(error)
+        } catch {
+            terminate(.malformed(String(describing: error)))
+        }
+    }
+
+    // MARK: - EAP-MSCHAPv2
+
+    private func handleEAP(_ packet: [UInt8], state: AuthState) throws {
+        guard case .eapMSCHAPv2(let username, let password) = configuration.authentication else { return }
+        var state = state
+        let message = try EAPMessage(packet)
+        switch message.code {
+        case EAPMessage.success:
+            guard let msk = state.eap.mskCandidate, let keys else { throw IKEv2Error.eapFailed }
+            state.eap.msk = msk
+            phase = .authSent(state)
+            let auth = sharedKeyAuth(secret: msk, octets: state.ourOctets(keys, id: configuration.localID), keys: keys)
+            try request(.ikeAuth, payloads: [.auth(method: 2, data: auth)]) { [self] _, payloads, _ in
+                try handleAuthResponse(payloads: payloads, state: state)
+            }
+            return
+        case EAPMessage.failure:
+            throw IKEv2Error.eapFailed
+        case EAPMessage.request:
+            break
+        default:
+            throw IKEv2Error.malformed("EAP 码 \(message.code)")
+        }
+        let reply: [UInt8]
+        switch message.type {
+        case EAPMessage.identity:
+            reply = EAPMessage.response(id: message.id, type: EAPMessage.identity, data: Array(username.utf8))
+        case EAPMessage.mschapv2:
+            let (response, update) = try MSCHAPv2Exchange.respond(to: message, username: username, password: password,
+                                                                  state: state.eap)
+            state.eap = update
+            reply = response
+        case EAPMessage.notification:
+            reply = EAPMessage.response(id: message.id, type: EAPMessage.notification, data: [])
+        default:
+            // 服务器先提了别的方法：回 Nak 要 MSCHAPv2（RFC 3748 §5.3.1）。
+            guard !state.eap.nakSent else { throw IKEv2Error.unsupportedEAPMethod(message.type) }
+            state.eap.nakSent = true
+            reply = EAPMessage.response(id: message.id, type: EAPMessage.nak, data: [EAPMessage.mschapv2])
+        }
+        phase = .authSent(state)
+        try request(.ikeAuth, payloads: [.eap(reply)]) { [self] _, payloads, _ in
+            try handleAuthResponse(payloads: payloads, state: state)
+        }
+    }
+
+    /// 服务器已证明自己：取虚拟地址、DNS、CHILD SA，建好。
+    private func finishAuth(payloads: [IKEv2Payload], state: AuthState) throws {
+        try throwIfError(payloads)
         guard let address = payloads.cp?.values(IKEv2Configuration.Attribute.internalIP4Address)
             .first(where: { $0.count == 4 }) else {
             throw IKEv2Error.noVirtualAddress
@@ -677,12 +858,11 @@ final class IKEv2Session: @unchecked Sendable {  // 只在 eventLoop 上用
         return Array(Insecure.SHA1.hash(data: data))
     }
 
-    private func describe(_ id: IKEv2Identification) -> String {
-        switch id.type {
-        case IKEv2Identification.ipv4 where id.data.count == 4: IPv4Address(bytes: id.data).description
-        case IKEv2Identification.fqdn, IKEv2Identification.rfc822, IKEv2Identification.keyID:
-            String(decoding: id.data, as: UTF8.self)
-        default: id.data.map { String(format: "%02x", $0) }.joined()
-        }
-    }
+    private func describe(_ id: IKEv2Identification) -> String { id.displayText }
+}
+
+/// 把非 Sendable 的值交给另一个任务（调用方保证只在一处用）。
+struct UncheckedBox<T>: @unchecked Sendable {
+    let value: T
+    init(_ value: T) { self.value = value }
 }

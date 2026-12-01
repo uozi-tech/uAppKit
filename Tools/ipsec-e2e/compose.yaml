@@ -5,6 +5,7 @@ services:
     cap_add: [NET_ADMIN]
     environment: { INNER_IP: 172.30.0.2, SSHD_IP: 172.30.0.10, USE_LIBIPSEC: "${USE_LIBIPSEC:-0}" }
     sysctls: { net.ipv4.ip_forward: "1" }
+    volumes: ["./.pki:/pki:ro"]
     ports: ["${UIPSEC_IKE_PORT:-15500}:500/udp", "${UIPSEC_NATT_PORT:-14500}:4500/udp"]
     networks:
       outer: {}

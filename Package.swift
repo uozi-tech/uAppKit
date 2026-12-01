@@ -174,6 +174,10 @@ let package = Package(
                 .product(name: "_CryptoExtras", package: "swift-crypto"),
                 .product(name: "BigInt", package: "BigInt"),
                 .product(name: "Logging", package: "swift-log"),
+                .product(name: "SwiftASN1", package: "swift-asn1"),
+            ],
+            linkerSettings: [
+                .linkedFramework("Security"),
             ]
         ),
         // 产品层：主机密钥库与策略、凭据与私钥导入、`-L` 转发隧道、SFTP 文件传输、面向用户的错误文案。

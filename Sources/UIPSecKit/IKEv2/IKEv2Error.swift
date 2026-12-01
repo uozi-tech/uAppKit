@@ -24,4 +24,14 @@ public enum IKEv2Error: Error, Sendable, Equatable {
     case deletedByPeer
     /// 对端不再回应存活检测。
     case deadPeer
+    /// 服务器用了我们不支持的认证方式（AUTH 方法号）。
+    case unsupportedAuthenticationMethod(UInt8)
+    /// 服务器要用证书认证，却没有发证书。
+    case missingServerCertificate
+    /// 服务器证书不受信任或名字不对，用户（或没有询问回调时）拒绝了。
+    case serverCertificateRejected(IKEv2CertificateProblem)
+    /// EAP 认证没过（用户名或密码不对）。
+    case eapFailed
+    /// 服务器要的 EAP 方法我们不支持。
+    case unsupportedEAPMethod(UInt8)
 }

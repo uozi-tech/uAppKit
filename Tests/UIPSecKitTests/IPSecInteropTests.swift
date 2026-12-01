@@ -190,4 +190,118 @@ final class IPSecInteropTests: XCTestCase {
         await again.close()
         await registry.closeAll()
     }
+
+    // MARK: - 证书与 EAP（P2）
+
+    private func pki(_ name: String) throws -> Data {
+        guard let directory = ProcessInfo.processInfo.environment["UIPSEC_E2E_PKI"] else {
+            throw XCTSkip("没设 UIPSEC_E2E_PKI（Tools/ipsec-e2e/run.sh 会生成证书）")
+        }
+        return try Data(contentsOf: URL(fileURLWithPath: directory).appendingPathComponent(name))
+    }
+
+    private func trustingTestCA(approve: (@Sendable (IKEv2CertificateProblem) async -> Bool)? = nil) throws -> IKEv2ServerTrust {
+        IKEv2ServerTrust(anchors: [Array(try pki("ca.der"))], approve: approve)
+    }
+
+    private func exerciseTunnel(_ configuration: IKEv2SessionConfiguration, id: String) async throws {
+        let tunnel = try await IPSecTunnel.establish(configuration)
+        let dialer = LwIPTCPDialer(interface: { try await tunnel.currentInterface() }, resolve: { try await tunnel.resolve($0) })
+        let client = try await connect(host: "sshd.corp.test", dialer: dialer, id: id)
+        let output = try await client.exec("echo \(id)")
+        XCTAssertEqual(output, "\(id)\n")
+        await client.close()
+        await tunnel.close()
+    }
+
+    func testEAPMSCHAPv2() async throws {
+        var configuration = try configuration(id: "eap-user@test")
+        configuration.authentication = .eapMSCHAPv2(username: "alice", password: "alice-pass")
+        configuration.serverTrust = try trustingTestCA()
+        try await exerciseTunnel(configuration, id: "eap")
+    }
+
+    func testEAPWrongPasswordFails() async throws {
+        var configuration = try configuration(id: "eap-user@test")
+        configuration.authentication = .eapMSCHAPv2(username: "alice", password: "nope")
+        configuration.serverTrust = try trustingTestCA()
+        do {
+            _ = try await IPSecTunnel.establish(configuration, timeout: .seconds(15))
+            XCTFail("密码错了还连上了")
+        } catch let error as IKEv2Error {
+            XCTAssertEqual(error, .eapFailed)
+        }
+    }
+
+    func testClientCertificate() async throws {
+        let identity = try IKEv2ClientIdentity.pkcs12(try pki("client.p12"), password: "p12-pass")
+        XCTAssertEqual(identity.certificates.count, 1, "根 CA 不随客户端证书发出去")
+        let dn = try XCTUnwrap(identity.distinguishedName)
+        XCTAssertEqual(dn.displayText, "O=uTerm Test, CN=client-cert")
+        var configuration = try configuration()
+        configuration.localID = dn
+        configuration.authentication = .certificate(identity)
+        configuration.serverTrust = try trustingTestCA()
+        try await exerciseTunnel(configuration, id: "cert")
+    }
+
+    func testWrongP12PasswordIsReported() throws {
+        XCTAssertThrowsError(try IKEv2ClientIdentity.pkcs12(try pki("client.p12"), password: "wrong")) {
+            XCTAssertEqual($0 as? IKEv2ClientIdentity.ImportError, .wrongPassword)
+        }
+    }
+
+    /// 不认识的 CA：没有询问回调就失败；回调同意就连；回调拿到的是叶子证书的指纹，记下来下次直接放行。
+    func testUntrustedServerCertificate() async throws {
+        var configuration = try configuration(id: "eap-user@test")
+        configuration.authentication = .eapMSCHAPv2(username: "alice", password: "alice-pass")
+        var problem: IKEv2CertificateProblem?
+        do {
+            _ = try await IPSecTunnel.establish(configuration, timeout: .seconds(15))
+            XCTFail("不受信任的证书没拦住")
+        } catch IKEv2Error.serverCertificateRejected(let reported) {
+            problem = reported
+        }
+        let reported = try XCTUnwrap(problem)
+        XCTAssertNotNil(reported.untrustedReason)
+        XCTAssertNil(reported.expectedName, "名字是对的")
+        XCTAssertEqual(reported.names, ["vpn.test"])
+
+        let asked = AskCounter()
+        configuration.serverTrust = IKEv2ServerTrust(approve: { problem in
+            await asked.increment()
+            return problem.fingerprint == reported.fingerprint
+        })
+        try await exerciseTunnel(configuration, id: "approved")
+        let afterApprove = await asked.count
+        XCTAssertEqual(afterApprove, 1)
+
+        configuration.serverTrust = IKEv2ServerTrust(pinnedFingerprints: [reported.fingerprint], approve: { _ in
+            await asked.increment()
+            return false
+        })
+        try await exerciseTunnel(configuration, id: "pinned")
+        let afterPin = await asked.count
+        XCTAssertEqual(afterPin, 1, "钉住的指纹不再问")
+    }
+
+    /// 证书可信，但上面的名字不是要连的那个。
+    func testServerNameMismatchIsReported() async throws {
+        var configuration = try configuration(id: "eap-user@test", remoteID: nil)
+        configuration.serverName = "other.example"
+        configuration.authentication = .eapMSCHAPv2(username: "alice", password: "alice-pass")
+        configuration.serverTrust = try trustingTestCA()
+        do {
+            _ = try await IPSecTunnel.establish(configuration, timeout: .seconds(15))
+            XCTFail("名字不对没拦住")
+        } catch IKEv2Error.serverCertificateRejected(let problem) {
+            XCTAssertNil(problem.untrustedReason)
+            XCTAssertEqual(problem.expectedName, "other.example")
+        }
+    }
+}
+
+private actor AskCounter {
+    var count = 0
+    func increment() { count += 1 }
 }
