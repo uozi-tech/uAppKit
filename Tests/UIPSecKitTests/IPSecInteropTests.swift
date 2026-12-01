@@ -1,0 +1,193 @@
+import Foundation
+import NIOCore
+import XCTest
+@_spi(uTermIntegration) @testable import USSHKit
+@testable import UIPSecKit
+
+/// 和真的 strongSwan 网关互通（`Tools/ipsec-e2e/run.sh` 起 Docker 再跑；默认跳过）。
+///
+/// 网关只在内网（172.30.0.0/24）放了一台 sshd（172.30.0.10，`sshd.corp.test`），本机直接连不到，只能经隧道。
+final class IPSecInteropTests: XCTestCase {
+    private struct Environment {
+        var host: String
+        var ikePort: Int
+        var nattPort: Int
+    }
+
+    private func environment() throws -> Environment {
+        let env = ProcessInfo.processInfo.environment
+        guard let host = env["UIPSEC_E2E_HOST"] else { throw XCTSkip("没设 UIPSEC_E2E_HOST（用 Tools/ipsec-e2e/run.sh 跑）") }
+        return Environment(host: host, ikePort: Int(env["UIPSEC_E2E_IKE_PORT"] ?? "") ?? 500,
+                           nattPort: Int(env["UIPSEC_E2E_NATT_PORT"] ?? "") ?? 4500)
+    }
+
+    private func configuration(id: String = "client@test", secret: String = "uipsec-test-secret",
+                               remoteID: String? = "vpn.test") throws -> IKEv2SessionConfiguration {
+        let env = try environment()
+        var configuration = IKEv2SessionConfiguration(
+            server: try SocketAddress(ipAddress: env.host, port: env.ikePort),
+            localID: IKEv2Identification(text: id), remoteID: remoteID.map(IKEv2Identification.init(text:)),
+            authentication: .presharedKey(Array(secret.utf8)))
+        configuration.natTraversalPort = env.nattPort
+        configuration.initialRetransmit = .milliseconds(500)
+        configuration.retransmitCount = 3
+        return configuration
+    }
+
+    private func connect(host: String, dialer: some SSHDialer, id: String) async throws -> ConnectedClient {
+        try await SSHClientFactory.connect(
+            endpoint: SSHEndpoint(host: host, port: 22, username: "tester",
+                                  firstHop: SSHFirstHop(id: id, dialer: dialer)),
+            credential: .password("tester-pass"),
+            hostKeyStore: MemoryHostKeyStore(),
+            hostKeyPolicy: .insecureAcceptAll,
+            connectTimeout: .seconds(15),
+            approvalTimeout: .seconds(10),
+            approver: { _ in true },
+            legacyMemory: SSHLegacyEndpointMemory()
+        )
+    }
+
+    func testPresharedKeyTunnelCarriesSSH() async throws {
+        let tunnel = try await IPSecTunnel.establish(try configuration())
+        let maybeParameters = await tunnel.parameters
+        let parameters = try XCTUnwrap(maybeParameters)
+        XCTAssertEqual(parameters.virtualAddress.value & 0xFFFF_FF00, IPv4Address(10, 99, 0, 0).value)
+        XCTAssertEqual(parameters.dnsServers, [IPv4Address(172, 30, 0, 2)])
+
+        let dialer = LwIPTCPDialer(interface: { try await tunnel.currentInterface() }, resolve: { try await tunnel.resolve($0) })
+        let client = try await connect(host: "172.30.0.10", dialer: dialer, id: "e2e")
+        let output = try await client.exec("hostname -I; echo $SSH_CLIENT")
+        XCTAssertTrue(output.contains("172.30.0.10"), output)
+        // 网关做了 MASQUERADE，sshd 看到的来源是网关的内网口。
+        XCTAssertTrue(output.contains("172.30.0.2"), output)
+
+        // 隧道里的 DNS：名字只有内网的 dnsmasq 认识。
+        let resolved = try await tunnel.resolve("sshd.corp.test")
+        XCTAssertEqual(resolved, IPv4Address(172, 30, 0, 10))
+        let byName = try await connect(host: "sshd.corp.test", dialer: dialer, id: "e2e")
+
+        // 大一点的数据：16 MiB 从内网经隧道下来，顺便量一下吞吐。
+        let started = ContinuousClock.now
+        let big = try await byName.target.executeCommand("head -c 16777216 /dev/urandom")
+        let elapsed = (ContinuousClock.now - started) / .seconds(1)
+        XCTAssertEqual(big.readableBytes, 16_777_216)
+        print("[ipsec-e2e] 16 MiB 下行 \(String(format: "%.2f", elapsed)) 秒，\(String(format: "%.1f", 16 / elapsed)) MiB/s")
+
+        await client.close()
+        await byName.close()
+        await tunnel.close()
+        XCTAssertTrue(tunnel.isClosed)
+    }
+
+    func testWrongSecretFailsWithAuthenticationError() async throws {
+        do {
+            _ = try await IPSecTunnel.establish(try configuration(secret: "wrong"), timeout: .seconds(15))
+            XCTFail("密钥错了还连上了")
+        } catch let error as IKEv2Error {
+            XCTAssertEqual(error, .authenticationFailed)
+        }
+    }
+
+    func testUnexpectedServerIdentityIsRejected() async throws {
+        do {
+            _ = try await IPSecTunnel.establish(try configuration(remoteID: "other.test"), timeout: .seconds(15))
+            XCTFail("服务器身份不对还连上了")
+        } catch let error as IKEv2Error {
+            // strongSwan 找不到 IDr 对应的配置时直接回 AUTHENTICATION_FAILED。
+            XCTAssertTrue([.authenticationFailed, .peerIdentityMismatch(expected: "other.test", actual: "vpn.test")]
+                .contains(error), "\(error)")
+        }
+    }
+
+    /// 服务器每 10 秒重协商 CHILD SA、20 秒重协商 IKE SA、5 秒做一次存活检测：40 秒里连接一直能用。
+    func testSurvivesServerInitiatedRekeys() async throws {
+        let tunnel = try await IPSecTunnel.establish(try configuration(id: "rekey@test"))
+        let dialer = LwIPTCPDialer(interface: { try await tunnel.currentInterface() })
+        let client = try await connect(host: "172.30.0.10", dialer: dialer, id: "rekey")
+        let started = ContinuousClock.now
+        var rounds = 0
+        while ContinuousClock.now - started < .seconds(45) {
+            let output = try await client.exec("echo round-\(rounds)")
+            XCTAssertEqual(output, "round-\(rounds)\n")
+            rounds += 1
+            try await Task.sleep(for: .seconds(3))
+        }
+        // 新连接也要能建（用的是重协商出来的 SA）。
+        let second = try await connect(host: "172.30.0.10", dialer: dialer, id: "rekey")
+        let ok = try await second.exec("echo ok")
+        XCTAssertEqual(ok, "ok\n")
+        XCTAssertFalse(tunnel.isClosed)
+        await second.close()
+        await client.close()
+        await tunnel.close()
+    }
+
+    /// 同一个 key 共用一条隧道；最后一条连接关掉、空闲时间到了就断开，再要时重建。
+    func testRegistrySharesAndClosesWhenIdle() async throws {
+        let registry = IPSecTunnelRegistry()
+        let configuration = try configuration()
+        let dialer = registry.dialer(key: "e2e", idleTimeout: .seconds(2)) { configuration }
+        let a = try await connect(host: "sshd.corp.test", dialer: dialer, id: "reg")
+        let b = try await connect(host: "172.30.0.10", dialer: dialer, id: "reg")
+        let tunnel = try await registry.tunnel(key: "e2e") { configuration }
+        let outA = try await a.exec("echo a")
+        XCTAssertEqual(outA, "a\n")
+        let outB = try await b.exec("echo b")
+        XCTAssertEqual(outB, "b\n")
+        await a.close()
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertFalse(tunnel.isClosed, "还有一条连接")
+        await b.close()
+        for _ in 0..<50 where !tunnel.isClosed { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(tunnel.isClosed, "最后一条连接关了，空闲 2 秒后断开")
+        let c = try await connect(host: "172.30.0.10", dialer: dialer, id: "reg")
+        let outC = try await c.exec("echo c")
+        XCTAssertEqual(outC, "c\n")
+        let rebuilt = try await registry.tunnel(key: "e2e") { configuration }
+        XCTAssertFalse(rebuilt === tunnel)
+        await c.close()
+        await registry.closeAll()
+    }
+
+    /// 网关重启（隧道状态全丢）：存活检测发现对端没了、隧道结束；下次连接经注册表重建。
+    func testGatewayRestartIsDetectedAndRebuilt() async throws {
+        guard let compose = ProcessInfo.processInfo.environment["UIPSEC_E2E_COMPOSE"] else {
+            throw XCTSkip("没设 UIPSEC_E2E_COMPOSE（重启网关要用）")
+        }
+        var configuration = try configuration()
+        configuration.deadPeerInterval = .seconds(2)
+        let fast = configuration
+        let registry = IPSecTunnelRegistry()
+        let dialer = registry.dialer(key: "restart", idleTimeout: .seconds(60)) { fast }
+        let client = try await connect(host: "172.30.0.10", dialer: dialer, id: "restart")
+        let tunnel = try await registry.tunnel(key: "restart") { fast }
+        let outBefore = try await client.exec("echo before")
+        XCTAssertEqual(outBefore, "before\n")
+
+        let restart = Process()
+        restart.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        restart.arguments = ["docker", "compose", "-f", compose, "restart", "-t", "0", "gateway"]
+        try restart.run()
+        restart.waitUntilExit()
+        XCTAssertEqual(restart.terminationStatus, 0)
+
+        for _ in 0..<200 where !tunnel.isClosed { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(tunnel.isClosed, "存活检测应当发现网关没了")
+        let reason = try await tunnel.closed.get()
+        XCTAssertEqual(reason, .deadPeer)
+        await client.close()
+
+        // 网关的 swanctl 要一点时间加载配置。
+        var rebuilt: ConnectedClient?
+        for _ in 0..<20 where rebuilt == nil {
+            rebuilt = try? await connect(host: "sshd.corp.test", dialer: dialer, id: "restart")
+            if rebuilt == nil { try await Task.sleep(for: .milliseconds(500)) }
+        }
+        let again = try XCTUnwrap(rebuilt, "重启后重建隧道失败")
+        let outAfter = try await again.exec("echo after")
+        XCTAssertEqual(outAfter, "after\n")
+        await again.close()
+        await registry.closeAll()
+    }
+}

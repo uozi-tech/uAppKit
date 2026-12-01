@@ -15,6 +15,12 @@ public final class LwIPInterface: @unchecked Sendable {
     let netif: UnsafeMutablePointer<netif>
     private let output: Output
     private(set) var isRemoved = false
+    /// 经这个接口主动连出去、还没收尾的 TCP 连接数（只在 lwIP 线程上读写）。
+    public internal(set) var connectionCount = 0 {
+        didSet { if connectionCount != oldValue { connectionsChanged?(connectionCount) } }
+    }
+    /// 连接数变了（lwIP 线程上调）。隧道用它在最后一条连接收尾后开始计时、到点断开。
+    public var connectionsChanged: ((Int) -> Void)?
 
     /// 加一个 netif 并立即启用。`output` 在 lwIP 线程上同步调用，里面不能再调 lwIP（要调就 `execute` 排到之后）。
     public init(address: IPv4Address, netmask: IPv4Address = IPv4Address(255, 255, 255, 255), mtu: Int = 1400,

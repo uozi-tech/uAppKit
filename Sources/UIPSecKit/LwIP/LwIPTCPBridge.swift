@@ -28,6 +28,8 @@ final class LwIPTCPBridge: @unchecked Sendable {
     private var finished = false
     /// 连接（主动连）的结果。
     private var connectPromise: EventLoopPromise<Void>?
+    /// 主动连时所在的接口（记连接数，隧道据此判断还有没有人在用）。
+    private var interface: LwIPInterface?
     /// 自己持有自己，直到两头都收尾（lwIP 回调里只拿到一个裸指针）。
     private var retainSelf: LwIPTCPBridge? {
         didSet {
@@ -64,6 +66,8 @@ final class LwIPTCPBridge: @unchecked Sendable {
         }
         retainSelf = self
         self.pcb = pcb
+        self.interface = interface
+        interface.connectionCount += 1
         install(on: pcb)
         tcp_bind_netif(pcb, interface.netif)
         clwip_tcp_nagle_disable(pcb)
@@ -328,6 +332,8 @@ final class LwIPTCPBridge: @unchecked Sendable {
         }
         channel?.close(promise: nil)
         channel = nil
+        interface?.connectionCount -= 1
+        interface = nil
         // 放开自持有放到下一轮：现在可能还在 lwIP 的回调里。
         stack.eventLoop.execute { [self] in retainSelf = nil }
     }
