@@ -28,6 +28,7 @@ let package = Package(
         .library(name: "USSHKit", targets: ["USSHKit"]),
         .library(name: "USSHCore", targets: ["USSHCore"]),
         .library(name: "USSHTestServer", targets: ["USSHTestServer"]),
+        .library(name: "UIPSecKit", targets: ["UIPSecKit"]),
         .library(name: "UPaneTree", targets: ["UPaneTree"]),
         .library(name: "UPaneGroups", targets: ["UPaneGroups"]),
         .library(name: "UControlKit", targets: ["UControlKit"]),
@@ -155,6 +156,26 @@ let package = Package(
         // OpenBSD 的 bcrypt_pbkdf（BSD 许可，各文件头部保留原声明）。解密带口令的 OpenSSH 私钥容器要用。
         // 来源：Citadel 0.12.1（`ae8562f8`）里随包带的那份，改名并作为我们自己的 target 维护，见 THIRD_PARTY_NOTICES.md。
         .target(name: "CBcryptPBKDF"),
+        // lwIP 2.2.1（BSD）：IPsec 隧道内层的用户态 TCP/IP 栈，只给 UIPSecKit 用。来历与拷了哪些文件见 Sources/CLwIP/UPSTREAM.md。
+        .target(
+            name: "CLwIP",
+            exclude: ["COPYING", "UPSTREAM.md", "MANIFEST.sha256"]
+        ),
+        // 用户态 IPsec（IKEv2 / IKEv1 + ESP）+ lwIP：给 SSH 当「第一跳之前的 VPN」（`SSHFirstHop`），只走本进程自己的连接，
+        // 不建系统 VPN。没有面向用户的文字以外的东西依赖它；app 经 USSHKit 的 `SSHFirstHop` 接进来。
+        .target(
+            name: "UIPSecKit",
+            dependencies: [
+                "CLwIP",
+                "USSHCore",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "_CryptoExtras", package: "swift-crypto"),
+                .product(name: "BigInt", package: "BigInt"),
+                .product(name: "Logging", package: "swift-log"),
+            ]
+        ),
         // 产品层：主机密钥库与策略、凭据与私钥导入、`-L` 转发隧道、SFTP 文件传输、面向用户的错误文案。
         // 客户端协议在 USSHCore（`@_exported`，app 只要 `import USSHKit`）。原先是 5.10，即 Swift 5 语言模式。
         .target(
@@ -188,6 +209,18 @@ let package = Package(
         .testTarget(name: "AgentProvidersTests", dependencies: ["AgentProviders", "AgentKit"]),
         .testTarget(name: "AgentRuntimeTests", dependencies: ["AgentRuntime", "AgentProviders", "AgentKit"]),
         .testTarget(name: "AgentRuntimeUITests", dependencies: ["AgentRuntimeUI", "AgentRuntime", "UDesignKit"]),
+        .testTarget(
+            name: "UIPSecKitTests",
+            dependencies: [
+                "UIPSecKit",
+                "USSHKit",
+                "USSHTestServer",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "_CryptoExtras", package: "swift-crypto"),
+            ]
+        ),
         .testTarget(
             name: "USSHKitTests",
             dependencies: [

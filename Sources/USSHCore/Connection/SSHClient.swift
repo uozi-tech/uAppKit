@@ -1,3 +1,8 @@
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 import Logging
 import NIOConcurrencyHelpers
 import NIOCore
@@ -66,6 +71,11 @@ public final class SSHClient: Sendable {
     static func connect(host: String, port: Int, configuration: Configuration,
                         resolver: (any Resolver & Sendable)?) async throws -> SSHClient {
         let group = configuration.eventLoopGroup ?? MultiThreadedEventLoopGroup.singleton
+        if let dialer = configuration.dialer {
+            let channel = try await connectedChannel(dialer: dialer, host: host, port: port, group: group,
+                                                     timeout: configuration.connectTimeout)
+            return try await connect(on: channel, host: host, port: port, configuration: configuration)
+        }
         // autoRead 关着建连：胜出的通道交给 connect(on:) 装好 handler 再开始读，版本行不会丢。
         // 不在 channelInitializer 里装：Happy Eyeballs 对每次尝试都跑一遍 initializer，
         // 落败的尝试被关掉时会把共用的握手状态一起带坏。
@@ -86,6 +96,35 @@ public final class SSHClient: Sendable {
             throw SSHClientError.connectFailed(error)
         }
         return try await connect(on: channel, host: host, port: port, configuration: configuration)
+    }
+
+    /// 经拨号器拿到已连接的 socket，交给 NIO 包成通道（autoRead 关着，同直连）。
+    private static func connectedChannel(dialer: any SSHDialer, host: String, port: Int,
+                                         group: any EventLoopGroup, timeout: Duration) async throws -> any Channel {
+        let descriptor: CInt
+        do {
+            descriptor = try await dialer.dial(host: host, port: port, timeout: timeout)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as SSHClientError {
+            throw error
+        } catch {
+            throw SSHClientError.connectFailed(error)
+        }
+        do {
+            return try await ClientBootstrap(group: group)
+                .channelOption(.autoRead, value: false)
+                .withConnectedSocket(descriptor)
+                .get()
+        } catch {
+            // NIO 没接管成功时描述符还在我们手里。
+            #if canImport(Darwin)
+            _ = Darwin.close(descriptor)
+            #else
+            _ = Glibc.close(descriptor)
+            #endif
+            throw SSHClientError.connectFailed(error)
+        }
     }
 
     /// 在一条已经连上的通道上跑 SSH（测试、或者自己建的隧道）。

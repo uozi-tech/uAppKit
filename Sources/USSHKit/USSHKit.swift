@@ -38,21 +38,40 @@ public struct SSHJumpHost: Hashable, Sendable {
     }
 }
 
+/// 第一跳之前的那一段（例如 IPsec VPN）：建第一条 TCP 连接（有跳板机时是连跳板机那条，否则是连目标）时
+/// 不直接连，交给 `dialer`。`id` 用来区分（相等、哈希、日志只看它），同一个 VPN 的 `id` 应该相同。
+public struct SSHFirstHop: Hashable, Sendable {
+    public let id: String
+    public let dialer: any SSHDialer
+
+    public init(id: String, dialer: any SSHDialer) {
+        self.id = id
+        self.dialer = dialer
+    }
+
+    public static func == (lhs: SSHFirstHop, rhs: SSHFirstHop) -> Bool { lhs.id == rhs.id }
+    public func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
 /// Everything needed to identify an SSH server, with an optional one-hop bastion.
 public struct SSHEndpoint: Hashable, Sendable {
     public var address: SSHHostAddress
     public var username: String
     public var jumpHost: SSHJumpHost?
+    /// 第一跳经由的 VPN 等（见 `SSHFirstHop`）；nil 时直接连。
+    public var firstHop: SSHFirstHop?
 
     public init(
         host: String,
         port: Int = 22,
         username: String,
-        jumpHost: SSHJumpHost? = nil
+        jumpHost: SSHJumpHost? = nil,
+        firstHop: SSHFirstHop? = nil
     ) {
         self.address = SSHHostAddress(host: host, port: port)
         self.username = username
         self.jumpHost = jumpHost
+        self.firstHop = firstHop
     }
 
     public var host: String {

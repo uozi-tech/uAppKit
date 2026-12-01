@@ -123,6 +123,9 @@ nonisolated enum SSHClientFactory {
         var logger: any SSHLogger = NoOpSSHLogger()
         /// 这一次 `connect` 里解析过的凭据（退级再试、两跳用同一份凭据时不再解析一遍）。
         var credentials = SSHCredentialResolver()
+        /// 第一条 TCP 连接交给谁建（`SSHEndpoint.firstHop`）。只有直连的那一跳（目标或跳板机）用得上，
+        /// 跳板机后面的内层连接走 direct-tcpip，`SSHClient.jump` 不看拨号器。
+        var firstHop: SSHFirstHop? = nil
     }
 
     static func connect(
@@ -141,7 +144,7 @@ nonisolated enum SSHClientFactory {
         legacyMemory: SSHLegacyEndpointMemory = .shared,
         logger: any SSHLogger = NoOpSSHLogger()
     ) async throws -> ConnectedClient {
-        let options = Options(
+        var options = Options(
             hostKeyStore: hostKeyStore,
             hostKeyPolicy: hostKeyPolicy,
             connectTimeout: connectTimeout,
@@ -155,6 +158,7 @@ nonisolated enum SSHClientFactory {
             legacyMemory: legacyMemory,
             logger: logger
         )
+        options.firstHop = endpoint.firstHop
         let target = Hop(host: endpoint.host, port: endpoint.port, username: endpoint.username,
                          credential: credential)
         guard let jumpHost = endpoint.jumpHost else {
@@ -198,6 +202,7 @@ nonisolated enum SSHClientFactory {
             algorithms: algorithms ?? firstAttemptAlgorithms(hop, options: options)
         )
         configuration.allowsSHA1RSAUserAuthenticationFallback = options.legacyFallback
+        configuration.dialer = options.firstHop?.dialer
         // 两跳各自保活：外层断了内层随之断，但外层还活着、内层的服务器卡死时只有内层的保活看得见。
         configuration.keepAliveInterval = options.keepAliveInterval
         return configuration

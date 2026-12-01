@@ -68,6 +68,10 @@ extension SSHClient {
         /// （这一项或 `algorithms.allowsLegacyAlgorithms` 打开其一即可）。实际用了哪个看 `SSHClient.rsaUserAuthenticationAlgorithm`。
         public var allowsSHA1RSAUserAuthenticationFallback = false
 
+        /// 自己负责 TCP 建连的拨号器（见 `SSHDialer`），`nil` 时照常由 NIO 直接连 `host:port`。
+        /// 跳板机的内层连接忽略这一项。
+        public var dialer: (any SSHDialer)? = nil
+
         public init(
             authentication: SSHAuthentication,
             hostKeyValidation: SSHHostKeyValidation,
