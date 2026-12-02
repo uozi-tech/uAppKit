@@ -10,7 +10,7 @@ compose() { docker compose -f "$here/compose.yaml" "$@"; }
 trap 'compose down -t 1 >/dev/null 2>&1 || true' EXIT
 compose up -d --build --wait 2>&1 | tail -3
 for _ in $(seq 1 50); do
-  compose logs gateway 2>/dev/null | grep -q "successfully loaded 6 connections" && break
+  compose logs gateway 2>/dev/null | grep -q "successfully loaded 7 connections" && break
   sleep 0.2
 done
 cd "$root"

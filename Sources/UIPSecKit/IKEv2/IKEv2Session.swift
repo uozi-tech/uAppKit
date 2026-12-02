@@ -10,8 +10,9 @@ public enum IKEv2Authentication: Sendable {
     case presharedKey([UInt8])
     /// 客户端证书签名（RFC 7427）。服务器用证书证明自己。
     case certificate(IKEv2ClientIdentity)
-    /// 用户名 + 密码（EAP-MSCHAPv2）。服务器先用证书证明自己。
-    case eapMSCHAPv2(username: String, password: String)
+    /// 用户名 + 密码（EAP-MSCHAPv2）。服务器先证明自己：`serverSharedSecret` 为 nil 时用证书，
+    /// 给了就用这个预共享密钥（FortiGate / FortiClient 那种拨号网关：网关 PSK + 用户 EAP）。
+    case eapMSCHAPv2(username: String, password: String, serverSharedSecret: [UInt8]? = nil)
 }
 
 /// 一条 IKEv2 隧道的协商参数。
@@ -139,6 +140,8 @@ final class IKEv2Session: IPSecKeyExchange, @unchecked Sendable {  // 只在 eve
         var msk: [UInt8]?
         var expectedAuthenticatorResponse: String?
         var mskCandidate: [UInt8]?
+        /// 已核对过服务器 MSCHAPv2 Success 里的 S=（双向认证）；没核过不接受 EAP-Success。
+        var authenticatorVerified = false
         var nakSent = false
     }
 
@@ -235,6 +238,15 @@ final class IKEv2Session: IPSecKeyExchange, @unchecked Sendable {  // 只在 eve
 
     private var usesEAP: Bool { if case .eapMSCHAPv2 = configuration.authentication { true } else { false } }
 
+    /// 服务器用预共享密钥证明自己（PSK，或 EAP 时网关的那把 PSK）。这时不发 CERTREQ。
+    private var serverUsesSharedKey: Bool {
+        switch configuration.authentication {
+        case .presharedKey: true
+        case .eapMSCHAPv2(_, _, let serverSecret): serverSecret != nil
+        case .certificate: false
+        }
+    }
+
     private func sendAuth(_ state: AuthState) throws {
         guard let keys else { return }
         let idi = configuration.localID
@@ -247,7 +259,7 @@ final class IKEv2Session: IPSecKeyExchange, @unchecked Sendable {  // 只在 eve
         case .eapMSCHAPv2:
             break
         }
-        if case .presharedKey = configuration.authentication {} else {
+        if !serverUsesSharedKey {
             // 不发 CERTREQ 的话 strongSwan 默认（send_cert = ifasked）不发证书。
             payloads.append(.certreq(encoding: 4,
                                      data: IKEv2Certificates.certificateRequestHashes(anchors: configuration.serverTrust.anchors)))
@@ -258,7 +270,9 @@ final class IKEv2Session: IPSecKeyExchange, @unchecked Sendable {  // 只在 eve
         payloads += [
             .cp(IKEv2Configuration(type: IKEv2Configuration.request, attributes: [
                 .init(type: IKEv2Configuration.Attribute.internalIP4Address, value: []),
+                .init(type: IKEv2Configuration.Attribute.internalIP4Netmask, value: []),
                 .init(type: IKEv2Configuration.Attribute.internalIP4DNS, value: []),
+                .init(type: IKEv2Configuration.Attribute.internalIP4Subnet, value: []),
             ])),
             .sa(IKEv2Proposals.esp(spi: state.childSPI)),
             .tsi([.any]),
@@ -325,10 +339,22 @@ final class IKEv2Session: IPSecKeyExchange, @unchecked Sendable {  // 只在 eve
             case .eapMSCHAPv2 where state.serverAuthenticated:
                 guard let msk = state.eap.msk else { throw IPSecError.peerAuthenticationFailed }
                 secret = msk
+            case .eapMSCHAPv2(_, _, let serverSecret?):
+                // 拨号网关的第一轮回复：网关用 PSK 证明自己，接着走 EAP（RFC 7296 §2.16）。
+                secret = serverSecret
             default: throw IPSecError.unsupportedAuthenticationMethod(2)
             }
             guard constantTimeEqual(sharedKeyAuth(secret: secret, octets: octets, keys: keys), auth.data) else {
                 throw IPSecError.peerAuthenticationFailed
+            }
+            if usesEAP, !state.serverAuthenticated {
+                var next = state
+                next.serverAuthenticated = true
+                next.peerID = idr
+                phase = .authSent(next)
+                guard let eap = payloads.eap else { throw IPSecError.malformed("EAP 回复缺 EAP 载荷") }
+                try handleEAP(eap, state: next)
+                return
             }
             try finishAuth(payloads: payloads, state: state)
             return
@@ -393,12 +419,14 @@ final class IKEv2Session: IPSecKeyExchange, @unchecked Sendable {  // 只在 eve
     // MARK: - EAP-MSCHAPv2
 
     private func handleEAP(_ packet: [UInt8], state: AuthState) throws {
-        guard case .eapMSCHAPv2(let username, let password) = configuration.authentication else { return }
+        guard case .eapMSCHAPv2(let username, let password, _) = configuration.authentication else { return }
         var state = state
         let message = try EAPMessage(packet)
         switch message.code {
         case EAPMessage.success:
-            guard let msk = state.eap.mskCandidate, let keys else { throw IPSecError.eapFailed }
+            guard state.eap.authenticatorVerified, let msk = state.eap.mskCandidate, let keys else {
+                throw IPSecError.peerAuthenticationFailed
+            }
             state.eap.msk = msk
             phase = .authSent(state)
             let auth = sharedKeyAuth(secret: msk, octets: state.ourOctets(keys, id: configuration.localID), keys: keys)

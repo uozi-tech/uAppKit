@@ -32,6 +32,8 @@ public enum IPSecError: Error, Sendable, Equatable {
     case serverCertificateRejected(IKEv2CertificateProblem)
     /// EAP 认证没过（用户名或密码不对）。
     case eapFailed
+    /// EAP-MSCHAPv2 报密码过期（E=648），要先在别处改密码。
+    case eapPasswordExpired
     /// 服务器要的 EAP 方法我们不支持。
     case unsupportedEAPMethod(UInt8)
 }

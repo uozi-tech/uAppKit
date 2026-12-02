@@ -234,6 +234,37 @@ final class IPSecInteropTests: XCTestCase {
         }
     }
 
+    /// 拨号网关：网关 PSK + 用户 EAP-MSCHAPv2（FortiClient 的填法）。
+    private func dialupConfiguration(password: String = "alice-pass",
+                                     gatewaySecret: String = "dialup-gateway-secret") throws -> IKEv2SessionConfiguration {
+        var configuration = try configuration(id: "dialup@test")
+        configuration.authentication = .eapMSCHAPv2(username: "alice", password: password,
+                                                    serverSharedSecret: Array(gatewaySecret.utf8))
+        return configuration
+    }
+
+    func testDialupGatewayPresharedKeyWithEAP() async throws {
+        try await exerciseTunnel(try dialupConfiguration(), id: "dialup")
+    }
+
+    func testDialupWrongPasswordFails() async throws {
+        do {
+            _ = try await IPSecTunnel.establish(try dialupConfiguration(password: "nope"), timeout: .seconds(15))
+            XCTFail("密码错了还连上了")
+        } catch let error as IPSecError {
+            XCTAssertEqual(error, .eapFailed)
+        }
+    }
+
+    func testDialupWrongGatewaySecretFails() async throws {
+        do {
+            _ = try await IPSecTunnel.establish(try dialupConfiguration(gatewaySecret: "wrong"), timeout: .seconds(15))
+            XCTFail("网关的预共享密钥不对还连上了")
+        } catch let error as IPSecError {
+            XCTAssertEqual(error, .peerAuthenticationFailed)
+        }
+    }
+
     func testClientCertificate() async throws {
         let identity = try IKEv2ClientIdentity.pkcs12(try pki("client.p12"), password: "p12-pass")
         XCTAssertEqual(identity.certificates.count, 1, "根 CA 不随客户端证书发出去")

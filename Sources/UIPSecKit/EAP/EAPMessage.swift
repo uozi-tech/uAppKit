@@ -67,11 +67,22 @@ enum MSCHAPv2Exchange {
             let text = String(decoding: message.data.dropFirst(4), as: UTF8.self)
             guard let expected = state.expectedAuthenticatorResponse,
                   text.uppercased().hasPrefix(expected.uppercased()) else { throw IPSecError.peerAuthenticationFailed }
+            state.authenticatorVerified = true
             return (EAPMessage.response(id: message.id, type: EAPMessage.mschapv2, data: [success]), state)
         case failure:
-            throw IPSecError.eapFailed
+            // "E=691 R=0 C=… V=3 M=…"（RFC 2759 §6）：648 是密码过期，其余（691 等）按用户名或密码不对。
+            let text = String(decoding: message.data.dropFirst(4), as: UTF8.self)
+            throw failureCode(text) == 648 ? IPSecError.eapPasswordExpired : IPSecError.eapFailed
         default:
             throw IPSecError.malformed("MSCHAPv2 操作码 \(opCode)")
         }
+    }
+
+    /// MSCHAPv2 Failure 文本里 `E=` 后面的错误码。
+    static func failureCode(_ text: String) -> Int? {
+        for field in text.split(separator: " ") where field.hasPrefix("E=") {
+            return Int(field.dropFirst(2))
+        }
+        return nil
     }
 }

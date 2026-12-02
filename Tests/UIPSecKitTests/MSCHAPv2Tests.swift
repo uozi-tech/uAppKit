@@ -37,4 +37,56 @@ final class MSCHAPv2Tests: XCTestCase {
                                                    magic: MSCHAPv2.magic3),
                        hex("8B 7C DC 14 9B 99 3A 1B A1 18 CB 15 3F 56 DC CB"))
     }
+
+    /// MSK = MasterReceiveKey(Magic2) ‖ MasterSendKey(Magic3)，32 字节；后 16 字节就是 RFC 3079 §3.5.3 的发送密钥。
+    func testMSKLayout() {
+        let passwordHash = MSCHAPv2.passwordHash("clientPass")
+        let ntResponse = hex("82 30 9E CD 8D 70 8B 5E A0 8F AA 39 81 CD 83 54 42 33 11 4A 3D 85 D6 DF")
+        let msk = MSCHAPv2.msk(passwordHash: passwordHash, ntResponse: ntResponse)
+        XCTAssertEqual(msk.count, 32)
+        XCTAssertEqual(Array(msk.suffix(16)), hex("8B 7C DC 14 9B 99 3A 1B A1 18 CB 15 3F 56 DC CB"))
+    }
+
+    func testFailureCodes() {
+        XCTAssertEqual(MSCHAPv2Exchange.failureCode("E=691 R=0 C=00112233445566778899AABBCCDDEEFF V=3 M=bad"), 691)
+        XCTAssertEqual(MSCHAPv2Exchange.failureCode("E=648 R=0 V=3"), 648)
+        XCTAssertNil(MSCHAPv2Exchange.failureCode("nothing here"))
+    }
+
+    /// 服务器的 Success 里 S= 对得上才算双向认证过；对不上直接失败。
+    func testSuccessRequiresMatchingAuthenticatorResponse() throws {
+        var state = IKEv2Session.EAPState()
+        state.expectedAuthenticatorResponse = "S=407A5589115FD0D6209F510FE9C04566932CDA56"
+        func success(_ text: String) throws -> EAPMessage {
+            let data: [UInt8] = [3, 0, 0, 0] + Array(text.utf8)
+            var bytes: [UInt8] = [1, 7, 0, UInt8(5 + data.count), 26]
+            bytes += data
+            return try EAPMessage(bytes)
+        }
+        let (_, verified) = try MSCHAPv2Exchange.respond(
+            to: try success("S=407A5589115FD0D6209F510FE9C04566932CDA56 M=OK"), username: "User", password: "clientPass",
+            state: state)
+        XCTAssertTrue(verified.authenticatorVerified)
+        XCTAssertThrowsError(try MSCHAPv2Exchange.respond(
+            to: try success("S=0000000000000000000000000000000000000000 M=OK"), username: "User", password: "clientPass",
+            state: state))
+        XCTAssertFalse(state.authenticatorVerified)
+    }
+
+    /// 密码过期（E=648）单独报出来，别的失败按用户名或密码不对。
+    func testFailureMapsPasswordExpired() throws {
+        func failure(_ text: String) throws -> EAPMessage {
+            let data: [UInt8] = [4, 0, 0, 0] + Array(text.utf8)
+            return try EAPMessage([1, 9, 0, UInt8(5 + data.count), 26] + data)
+        }
+        let state = IKEv2Session.EAPState()
+        XCTAssertThrowsError(try MSCHAPv2Exchange.respond(to: try failure("E=648 R=0 V=3"), username: "u",
+                                                          password: "p", state: state)) {
+            XCTAssertEqual($0 as? IPSecError, .eapPasswordExpired)
+        }
+        XCTAssertThrowsError(try MSCHAPv2Exchange.respond(to: try failure("E=691 R=1 V=3"), username: "u",
+                                                          password: "p", state: state)) {
+            XCTAssertEqual($0 as? IPSecError, .eapFailed)
+        }
+    }
 }
