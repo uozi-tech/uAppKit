@@ -558,7 +558,7 @@ private struct TrackedRowHoverModifier: ViewModifier {
 extension View {
     /// 给一个行容器装上「整表一个 tracking area」的悬停跟踪器。
     ///
-    /// 挂法与整表 `.onDrop(delegate:)` / `.clickToSelect` 完全一致 —— 挂在承载行的
+    /// 挂法与整表 `.appKitDrop(of:delegate:)` / `.clickToSelect` 完全一致 —— 挂在承载行的
     /// `LazyVStack`（或 `VStack`）上、**`.padding` 之前**，否则落点坐标会带上内边距
     /// 的偏移。
     ///

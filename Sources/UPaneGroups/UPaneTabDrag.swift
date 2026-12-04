@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import SwiftUI
+import UAppKitBridge
 import UniformTypeIdentifiers
 
 // 标签拖拽载荷、拖拽会话状态、组投放代理。
@@ -8,7 +9,8 @@ import UniformTypeIdentifiers
 // `TabDragItem` / `PaneDragState` / `PaneDropDelegate` 移植的）。
 
 /// 把标签 id 装进 / 取出 `NSItemProvider`，供 chip 重排与拖到组边缘分屏共用。
-/// `DropDelegate` 走的是 `NSItemProvider` API，故不用 `Transferable`。
+/// 落点代理（`AppKitDropDelegate`，AppKit 落点层，见 `UAppKitBridge/AppKitDropTarget.swift`）交出来的是
+/// `NSItemProvider`，故不用 `Transferable`。
 ///
 /// **类型由 app 传入。** `UTType(exportedAs:)` 要求在各自的 `Info.plist` 里登记
 /// `UTExportedTypeDeclarations`，包替 app 声明不了。用专属类型而非 `.plainText`，
@@ -26,7 +28,7 @@ public enum UPaneTabDragPayload {
     }
 
     /// 同一份载荷的拖拽板写法，给自己起 AppKit 拖拽会话的拖拽源用（标签 chip 的
-    /// `dragSource`）。`.onDrop` 那头读到的还是 `NSItemProvider`，`load` 照常能取。
+    /// `dragSource`）。落点那头读到的还是 `NSItemProvider`，`load` 照常能取。
     public static func pasteboardItem(tabID: UUID, type: UTType) -> NSPasteboardItem {
         let item = NSPasteboardItem()
         item.setData(Data(tabID.uuidString.utf8), forType: NSPasteboard.PasteboardType(type.identifier))
@@ -80,11 +82,12 @@ public final class UPaneDragState {
     /// 每个组的当前尺寸（本地坐标，原点 0,0），由各组的 GeometryReader 实时维护，
     /// 投放代理按 groupID 读取。
     ///
-    /// **不能把尺寸作为 `let` 捕获进 delegate**：SwiftUI 的 `.onDrop(of:delegate:)`
-    /// 在拖放目标注册后不随 body 重建刷新 delegate 的存储值 —— 注册时的宽高一旦
+    /// **不把尺寸作为 `let` 捕获进 delegate**：以前用 SwiftUI 的 `.onDrop(of:delegate:)`，
+    /// 它在拖放目标注册后不随 body 重建刷新 delegate 的存储值 —— 注册时的宽高一旦
     /// 窗口 resize 就变旧，左右（宽度相关）投放区随即错判甚至失灵（上下用高度，
     /// 窗口只改宽时仍正常，故表现为「改了宽度后左右分屏拖不出来」）。改走共享
-    /// 引用即可实时读到最新尺寸。
+    /// 引用即可实时读到最新尺寸。现在的 AppKit 落点层随 body 换代理，但尺寸是布局之后才知道的，
+    /// 仍从这里读最新值。
     ///
     /// `@ObservationIgnored`：不参与视图观察（无人在 body 里读），避免布局回写触发重绘。
     @ObservationIgnored public var groupBounds: [UUID: CGRect] = [:]
@@ -186,12 +189,12 @@ enum UPaneTabReorder {
     }
 }
 
-/// 单个组的拖放代理。读 `DropInfo.location` 归类到 `PaneDropZone`，把悬停写进
+/// 单个组的拖放代理。读 `AppKitDropInfo.location` 归类到 `PaneDropZone`，把悬停写进
 /// 共享的 `UPaneDragState.hover`；落点时回调 `onDrop`。
 ///
 /// 不认识的载荷（app 声明的 `foreignDropTypes`，例如 SFTP 侧栏文件）转给
 /// `onForeignDrop`。
-struct UPaneGroupDropDelegate: DropDelegate {
+struct UPaneGroupDropDelegate: AppKitDropDelegate {
     let targetID: UUID
     let dragState: UPaneDragState
     let dragType: UTType
@@ -209,20 +212,20 @@ struct UPaneGroupDropDelegate: DropDelegate {
 
     private var acceptedTypes: [UTType] { [dragType] + foreignTypes }
 
-    func validateDrop(info: DropInfo) -> Bool {
+    func validateDrop(info: AppKitDropInfo) -> Bool {
         info.hasItemsConforming(to: acceptedTypes)
     }
 
-    func dropEntered(info: DropInfo) {
+    func dropEntered(info: AppKitDropInfo) {
         updateHover(info)
     }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? {
+    func dropUpdated(info: AppKitDropInfo) -> NSDragOperation? {
         updateHover(info)
-        return DropProposal(operation: .move)
+        return .move
     }
 
-    func dropExited(info: DropInfo) {
+    func dropExited(info: AppKitDropInfo) {
         // 仅当记录的悬停仍是自己时才清除 —— 兄弟组的 dropEntered 可能已把记录
         // 替换掉了，再清会让高亮闪烁。
         if dragState.hover?.groupID == targetID {
@@ -230,7 +233,7 @@ struct UPaneGroupDropDelegate: DropDelegate {
         }
     }
 
-    func performDrop(info: DropInfo) -> Bool {
+    func performDrop(info: AppKitDropInfo) -> Bool {
         let zone = paneDropZone(at: locationInGroup(info), in: bounds) ?? .center
         let onDrop = onDrop
         // 优先走进程内同步源：不依赖 provider 的异步回调。
@@ -253,7 +256,7 @@ struct UPaneGroupDropDelegate: DropDelegate {
         return onForeignDrop(providers, targetID, zone)
     }
 
-    private func updateHover(_ info: DropInfo) {
+    private func updateHover(_ info: AppKitDropInfo) {
         if let zone = paneDropZone(at: locationInGroup(info), in: bounds) {
             dragState.setHover(PaneDragHoverTarget(groupID: targetID, zone: zone))
             // 离开标签条进了分屏区：标签条上让出来的位置收回去。
@@ -262,7 +265,7 @@ struct UPaneGroupDropDelegate: DropDelegate {
     }
 
     /// 把落点坐标从「本落点区」换算到「整个组」。
-    private func locationInGroup(_ info: DropInfo) -> CGPoint {
+    private func locationInGroup(_ info: AppKitDropInfo) -> CGPoint {
         CGPoint(x: info.location.x + locationOffset.width,
                 y: info.location.y + locationOffset.height)
     }
@@ -272,7 +275,7 @@ struct UPaneGroupDropDelegate: DropDelegate {
 /// 投放代理。标签条横向拖动是重排手势，**不能**掉进组级 5 分区判定 —— 标签条
 /// 贴着组的上沿，按整组矩形算会落进 `.top`（靠两端还会落进左右），一松手就
 /// 意外分屏。这里悬停不画分屏高亮，松手只把标签挪到本组末尾。
-struct UPaneTabStripDropDelegate: DropDelegate {
+struct UPaneTabStripDropDelegate: AppKitDropDelegate {
     let groupID: UUID
     let dragState: UPaneDragState
     let dragType: UTType
@@ -280,17 +283,17 @@ struct UPaneTabStripDropDelegate: DropDelegate {
     /// 同组排序：落在标签条上显示的那个位置（chip 之间的缝隙里松手也一样）。
     let onCommit: @MainActor @Sendable (_ sourceTab: UUID, _ slot: UPaneReorderSlot) -> Void
 
-    func validateDrop(info: DropInfo) -> Bool {
+    func validateDrop(info: AppKitDropInfo) -> Bool {
         info.hasItemsConforming(to: [dragType])
     }
 
-    func dropEntered(info: DropInfo) {
+    func dropEntered(info: AppKitDropInfo) {
         update()
     }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? {
+    func dropUpdated(info: AppKitDropInfo) -> NSDragOperation? {
         update()
-        return DropProposal(operation: .move)
+        return .move
     }
 
     /// 缝隙里不改落位（光标正从一枚 chip 移到下一枚）；别的组的标签拖进来不让位。
@@ -299,7 +302,7 @@ struct UPaneTabStripDropDelegate: DropDelegate {
         if dragState.draggingSourceGroupID != groupID { dragState.setReorderPreview(nil) }
     }
 
-    func performDrop(info: DropInfo) -> Bool {
+    func performDrop(info: AppKitDropInfo) -> Bool {
         let onDropAtEnd = onDropAtEnd
         let preview = dragState.reorderPreview
         if let sourceTab = dragState.draggingTabID {
@@ -323,33 +326,33 @@ struct UPaneTabStripDropDelegate: DropDelegate {
 
 /// 标签 chip 上的重排代理：把被拖拽标签插到本 chip 的槽位（跨组也适用）。
 /// 同步源优先。
-struct UPaneTabReorderDropDelegate: DropDelegate {
+struct UPaneTabReorderDropDelegate: AppKitDropDelegate {
     let targetTabID: UUID
     let groupID: UUID
     let dragState: UPaneDragState
     let dragType: UTType
-    /// 本组当前的标签顺序。**实时读模型**：delegate 注册后不随 body 刷新，捕获的数组会变旧。
+    /// 本组当前的标签顺序。**实时读模型**：拖动途中模型会变（同组让位），捕获的数组会变旧。
     let tabs: @MainActor () -> [UUID]
     /// 跨组拖进来：插到本 chip 的槽位。
     let onReorder: @MainActor @Sendable (_ sourceTab: UUID, _ targetTab: UUID) -> Void
     /// 同组排序：落在标签条上显示的那个位置。
     let onCommit: @MainActor @Sendable (_ sourceTab: UUID, _ slot: UPaneReorderSlot) -> Void
 
-    func validateDrop(info: DropInfo) -> Bool {
+    func validateDrop(info: AppKitDropInfo) -> Bool {
         info.hasItemsConforming(to: [dragType])
     }
 
-    func dropEntered(info: DropInfo) {
+    func dropEntered(info: AppKitDropInfo) {
         update(info)
     }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? {
+    func dropUpdated(info: AppKitDropInfo) -> NSDragOperation? {
         update(info)
-        return DropProposal(operation: .move)
+        return .move
     }
 
     /// chip 内的悬停不属于任何分屏投放区 —— 清掉组级高亮；同组拖动时其余标签让出落位。
-    private func update(_ info: DropInfo) {
+    private func update(_ info: AppKitDropInfo) {
         dragState.setHover(nil)
         guard let source = dragState.draggingTabID, dragState.draggingSourceGroupID == groupID else {
             dragState.setReorderPreview(nil)
@@ -361,7 +364,7 @@ struct UPaneTabReorderDropDelegate: DropDelegate {
         dragState.setReorderPreview(UPaneReorderPreview(groupID: groupID, slot: slot))
     }
 
-    func performDrop(info: DropInfo) -> Bool {
+    func performDrop(info: AppKitDropInfo) -> Bool {
         let onReorder = onReorder
         let target = targetTabID
         let dragType = dragType

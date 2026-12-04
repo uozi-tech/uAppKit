@@ -408,7 +408,7 @@ private struct UPaneContentHost<Payload, Content: View>: View {
             }
             // 面板盖在组外壳上面，所以落点区得挂在这里一份（外壳那份只剩标签条与
             // 空组）。位置换算要补上标签条的高度：分区判定用的是**整个组**的坐标系。
-            .onDrop(of: [dragType] + foreignDropTypes, delegate: UPaneGroupDropDelegate(
+            .appKitDrop(of: [dragType] + foreignDropTypes, delegate: UPaneGroupDropDelegate(
                 targetID: item.groupID,
                 dragState: dragState,
                 dragType: dragType,
@@ -542,7 +542,7 @@ private struct UPaneGroupChrome<Payload, EmptyGroup: View, StripAccessory: View,
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
             dragState.groupBounds[groupID] = CGRect(origin: .zero, size: size)
         }
-        .onDrop(of: [dragType] + foreignDropTypes, delegate: UPaneGroupDropDelegate(
+        .appKitDrop(of: [dragType] + foreignDropTypes, delegate: UPaneGroupDropDelegate(
             targetID: groupID,
             dragState: dragState,
             dragType: dragType,
@@ -571,7 +571,7 @@ private struct UPaneGroupChrome<Payload, EmptyGroup: View, StripAccessory: View,
     private var tabStrip: some View {
         tabStripContent
             .contentShape(Rectangle())
-            .onDrop(of: [dragType], delegate: UPaneTabStripDropDelegate(
+            .appKitDrop(of: [dragType], delegate: UPaneTabStripDropDelegate(
                 groupID: groupID,
                 dragState: dragState,
                 dragType: dragType,

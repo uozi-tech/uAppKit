@@ -8,7 +8,7 @@ import XCTest
 
 /// 标签 chip 的拖拽源，接在真的 `UPaneGroupArea` 上测两头：
 /// - 起拖：按在 chip 上，拖过死区才起会话，拖拽板上是这枚标签的 id；
-/// - 落点：这份拖拽板载荷 SwiftUI 的 `.onDrop` 认得（落点用伪造的 `NSDraggingInfo` 喂给宿主视图）。
+/// - 落点：这份拖拽板载荷落点认得（落点用伪造的 `NSDraggingInfo` 喂给系统会挑的那个落点）。
 ///
 /// 中间那段——AppKit 的拖拽循环本身——要真的按住鼠标，单测里起不了（会卡到松手为止）。
 @MainActor
@@ -235,7 +235,7 @@ final class UPaneTabDragSourceTests: XCTestCase {
         func resetSpringLoading() {}
     }
 
-    func testThePasteboardPayloadIsAcceptedBySwiftUIDropTargets() throws {
+    func testThePasteboardPayloadIsAcceptedByTheDropTargets() throws {
         let model = UPaneGroupsModel<TestPayload>()
         let a = model.openTab { UPaneTab(payload: .scratch, customTitle: "alpha") }
         model.openTab { UPaneTab(payload: .scratch, customTitle: "beta") }
@@ -259,13 +259,10 @@ final class UPaneTabDragSourceTests: XCTestCase {
         let centre = target.convert(NSPoint(x: target.bounds.midX, y: target.bounds.midY), to: nil)
         let info = FakeDraggingInfo(window: window, location: centre, pasteboard: pasteboard)
 
-        // SwiftUI 给每个 `.onDrop` 垫一个登记了拖放类型的 NSView；取盖在落点上、最靠前的那个。
-        let destination = try XCTUnwrap(
-            descendants(of: hostView).last {
-                !$0.registeredDraggedTypes.isEmpty && $0.convert($0.bounds, to: nil).contains(centre)
-            },
-            "落点上没有登记拖放类型的视图")
-        XCTAssertNotEqual(destination.draggingEntered(info), [], "SwiftUI 的落点不认这份载荷")
+        // 系统按位置挑的那个落点（`AppKitDropProbe` 走 AppKit 自己找落点的那一步）。
+        let destination = try XCTUnwrap(AppKitDropProbe.destination(in: window, at: centre, pasteboard: pasteboard),
+                                        "落点上没有接拖放的视图")
+        XCTAssertNotEqual(destination.draggingEntered(info), [], "落点不认这份载荷")
         XCTAssertNotEqual(destination.draggingUpdated(info), [])
         XCTAssertTrue(destination.prepareForDragOperation(info))
         XCTAssertTrue(destination.performDragOperation(info))
@@ -307,10 +304,7 @@ final class UPaneTabDragSourceTests: XCTestCase {
             .first { $0.tabID == d })
         let centre = target.convert(NSPoint(x: target.bounds.midX, y: target.bounds.midY), to: nil)
         let info = FakeDraggingInfo(window: window, location: centre, pasteboard: pasteboard)
-        let destination = try XCTUnwrap(
-            descendants(of: hostView).last {
-                !$0.registeredDraggedTypes.isEmpty && $0.convert($0.bounds, to: nil).contains(centre)
-            })
+        let destination = try XCTUnwrap(AppKitDropProbe.destination(in: window, at: centre, pasteboard: pasteboard))
         _ = destination.draggingEntered(info)
         _ = destination.draggingUpdated(info)
         _ = destination.prepareForDragOperation(info)

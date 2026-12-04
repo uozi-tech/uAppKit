@@ -145,7 +145,7 @@ struct UPaneTabChip<TabMenu: View>: View {
             }) {
                 UPaneTabDragPreviewChip(title: title(d), icon: d.icon)
             }
-            .onDrop(of: [dragType], delegate: UPaneTabReorderDropDelegate(
+            .appKitDrop(of: [dragType], delegate: UPaneTabReorderDropDelegate(
                 targetTabID: tabID,
                 groupID: groupID,
                 dragState: dragState,

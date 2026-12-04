@@ -55,7 +55,7 @@ import SwiftUI
 /// ```swift
 /// ScrollView {
 ///     LazyVStack { ForEach(rows) { Row($0) } }
-///         .scrollHoverGate()          // 挂在滚动内容上（与 .onDrop / 点击层同一层）
+///         .scrollHoverGate()          // 挂在滚动内容上（与 .appKitDrop / 点击层同一层）
 /// }
 /// ```
 /// ```swift
@@ -390,7 +390,7 @@ public struct HoverGatedModifier: ViewModifier {
 extension View {
     /// 给一个滚动容器的**内容**装上 hover 闸门。
     ///
-    /// 挂法与整表 `.onDrop(delegate:)` / 点击层完全一致 —— 挂在承载行的
+    /// 挂法与整表 `.appKitDrop(of:delegate:)` / 点击层完全一致 —— 挂在承载行的
     /// `LazyVStack`（或 `VStack`）上，**不是挂在 `ScrollView` 上**：装进去的
     /// 观察视图靠 `enclosingScrollView` 找滚动视图，挂在 `ScrollView` 外面就找不到。
     ///

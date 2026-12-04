@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import SwiftUI
+import UAppKitBridge
 import UDesignKit
 import UniformTypeIdentifiers
 
@@ -86,7 +87,7 @@ public struct UWindowTabStrip<TabMenu: View>: View {
                 }
                 .frame(height: height)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { rowWidth = $0 }
-                .onDrop(of: [dragType], delegate: UPaneTabStripDropDelegate(
+                .appKitDrop(of: [dragType], delegate: UPaneTabStripDropDelegate(
                     groupID: stripID,
                     dragState: dragState,
                     dragType: dragType,
