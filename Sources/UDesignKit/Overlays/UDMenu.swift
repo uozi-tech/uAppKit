@@ -1,5 +1,6 @@
 // AppKit 专属组件：iOS 目标（uTermMobile 只消费 Tokens 层）整文件跳过。
 #if os(macOS)
+import AppKit
 import SwiftUI
 
 /// uTerm DesignKit 实体浮层菜单 —— 下拉 / 上下文菜单 / 列表（设计稿 `Components.html` Menu）。
@@ -12,6 +13,9 @@ import SwiftUI
 /// **键盘**：在 `.anchoredPanel`（`UDDropdown`）里时 ↑ ↓ 移动高亮、↩ 触发高亮项并收起（ESC 由面板收起）。
 /// 高亮和鼠标悬停是同一个：鼠标移到哪行，下一次 ↓ 就从哪行往下走。没有高亮时第一下落在当前选中项
 /// （`active`）上，没有选中项就是第一项（↑ 是最后一项）；分隔线和纯展示项（无 `action`）跳过。
+///
+/// **性能**：行列表由原生 `NSTableView` + 自绘可复用 cell 承载，整表仅挂一个 `NSTrackingArea`；
+/// 悬停与 ↑ ↓ 高亮完全留在 AppKit coordinator 内，只重绘前后两行，**零 SwiftUI `body` 失效**。
 public struct UDMenu: View {
     /// 菜单宽度。
     let width: CGFloat
@@ -27,19 +31,6 @@ public struct UDMenu: View {
     /// 不限高会一路伸出屏幕、底部的项点不到，所以默认就限高内滚。
     public static let defaultMaxHeight: CGFloat = 360
 
-    /// 所在 `.anchoredPanel` 给出的可用高度（锚点到屏幕可见区边缘）。
-    @Environment(\.udPanelAvailableHeight) private var panelAvailableHeight
-    /// 选项区内容 / 视口的实测高度：只用来决定滚动条显隐与「滚到选中项」，不参与定高
-    /// （高度由 `UDPanelListStack` 在同一次布局里算好）。
-    @State private var itemsHeight: CGFloat?
-    @State private var viewportHeight: CGFloat?
-    /// 已做过「滚到选中项」（只在首次判出溢出后做一次）。
-    @State private var didInitialScroll = false
-    /// 高亮行的键（鼠标悬停与 ↑ ↓ 共用）。
-    @State private var highlighted: String?
-    /// ↑ ↓ 移到的行：滚进可见区（鼠标悬停不滚）。
-    @State private var keyboardTarget: String?
-
     /// 所在 `.anchoredPanel` 的导航键通道；不在面板里时为 nil，不接键盘。
     @Environment(\.udPanelKeyRouter) private var keyRouter
     @Environment(\.udMenuDismiss) private var dismiss
@@ -51,96 +42,9 @@ public struct UDMenu: View {
         self.items = items
     }
 
-    /// 行键：派生 id 重名（多条分隔线、同名项）时按出现次序区分，见 `UDStableID.keyed`。
-    private var rows: [(key: String, item: UDMenuItem)] {
-        UDStableID.keyed(items, id: \.id)
-    }
-
-    private var itemsStack: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(rows, id: \.key) { row in
-                let item = row.item
-                if item.isDivider {
-                    Rectangle()
-                        .fill(UD.border)
-                        .frame(height: 1)
-                        .padding(.horizontal, 2)
-                        .padding(.vertical, 4)
-                } else {
-                    UDMenuItemRow(item: item, highlighted: highlighted == row.key) { inside in
-                        if inside {
-                            highlighted = row.key
-                        } else if highlighted == row.key {
-                            highlighted = nil
-                        }
-                    }
-                    .id(row.key)
-                }
-            }
-        }
-    }
-
-    /// 内容比视口高（两者都量到之后才判）。
-    private var overflows: Bool {
-        guard let itemsHeight, let viewportHeight else { return false }
-        return itemsHeight > viewportHeight + 0.5
-    }
-
-    /// 选项区：恒套 ScrollView，高度由外层 `UDPanelListStack` 定成
-    /// `min(内容高, maxHeight, 面板可用高 − 标题 − 外框)`——同一次布局里算出，面板一呈现就是最终高度。
-    private var scrollingItems: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.vertical) {
-                itemsStack
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { measured in
-                        // 只喂滚动条显隐 / 首滚，不参与定高；仍落到下一拍，避免在布局中途写状态。
-                        guard itemsHeight.map({ abs($0 - measured) > 0.5 }) ?? true else { return }
-                        DispatchQueue.main.async { itemsHeight = measured }
-                    }
-            }
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { measured in
-                guard viewportHeight.map({ abs($0 - measured) > 0.5 }) ?? true else { return }
-                DispatchQueue.main.async { viewportHeight = measured }
-            }
-            .scrollIndicators(overflows ? .automatic : .never)
-            .scrollBounceBehavior(.basedOnSize)
-            .onChange(of: overflows) {
-                // 当前选中项不在首屏时滚到可见（长模型列表里选中的是第 30 个，展开直接看到它）。
-                guard overflows, !didInitialScroll,
-                      let active = rows.first(where: { $0.item.active || $0.item.checked })?.key else { return }
-                didInitialScroll = true
-                DispatchQueue.main.async { proxy.scrollTo(active, anchor: .center) }
-            }
-            .onChange(of: keyboardTarget) {
-                guard let keyboardTarget else { return }
-                proxy.scrollTo(keyboardTarget)
-            }
-        }
-    }
-
-    /// ↑ ↓ ↩。返回 false = 不要这个键（没有可点的项、↩ 时没有高亮），事件原样放行。
-    func handle(_ key: UDPanelNavigationKey) -> Bool {
-        let navigable = rows.filter { !$0.item.isDivider && $0.item.action != nil }
-        guard !navigable.isEmpty else { return false }
-        switch key {
-        case .confirm:
-            guard let highlighted, let action = navigable.first(where: { $0.key == highlighted })?.item.action
-            else { return false }
-            action()
-            dismiss()
-            return true
-        case .up, .down:
-            let next = UDMenuHighlight.next(key == .down ? .down : .up,
-                                            in: navigable.map(\.key),
-                                            current: highlighted,
-                                            selected: navigable.first { $0.item.active }?.key)
-            highlighted = next
-            keyboardTarget = next
-            return true
-        }
-    }
-
     public var body: some View {
+        let accent = AccentState.shared.selected
+        let innerWidth = max(0, width - 8)
         // reserved 8 = 外层 .padding(4) 的上下两份。
         UDPanelListStack(spacing: 0, listMaxHeight: maxHeight ?? .greatestFiniteMagnitude, reserved: 8) {
             if let head {
@@ -153,11 +57,14 @@ public struct UDMenu: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            if maxHeight == nil && panelAvailableHeight == nil {
-                itemsStack
-            } else {
-                scrollingItems.udPanelList()
-            }
+            UDMenuNativeList(
+                payload: UDMenuPayload(items: items),
+                defaultWidth: innerWidth,
+                accent: accent,
+                keyRouter: keyRouter,
+                dismiss: dismiss
+            )
+            .udPanelList()
         }
         .padding(4)
         .frame(width: width)
@@ -172,11 +79,6 @@ public struct UDMenu: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 9))
         // 落影由承载它的 `.anchoredPanel` 统一提供（见 UDDropdown）；此处不再自带，避免双重阴影。
-        .background {
-            if let keyRouter {
-                UDPanelKeyBridge(router: keyRouter, handler: handle)
-            }
-        }
     }
 }
 
@@ -198,48 +100,6 @@ nonisolated enum UDMenuHighlight {
     }
 }
 
-/// 把 `UDMenu` 的键处理登记到面板的通道上。走平台视图是为了每次宿主重新求值都拿到最新的处理者
-/// （闭包里的 `items` / `action` 是那一次求值的），菜单离开视图树时撤掉。
-private struct UDPanelKeyBridge: NSViewRepresentable {
-    let router: UDPanelKeyRouter
-    let handler: (UDPanelNavigationKey) -> Bool
-
-    /// 跟着「在不在窗口里」登记 / 撤销：宿主视图被拿掉时 SwiftUI 不一定马上 dismantle。
-    final class BridgeView: NSView {
-        weak var router: UDPanelKeyRouter?
-        var handler: ((UDPanelNavigationKey) -> Bool)?
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            sync()
-        }
-
-        func sync() {
-            guard let router else { return }
-            if window != nil, let handler {
-                router.register(self, handler: handler)
-            } else {
-                router.unregister(self)
-            }
-        }
-    }
-
-    func makeNSView(context: Context) -> BridgeView { BridgeView() }
-
-    func updateNSView(_ view: BridgeView, context: Context) {
-        if let old = view.router, old !== router { old.unregister(view) }
-        view.router = router
-        view.handler = handler
-        view.sync()
-    }
-
-    static func dismantleNSView(_ view: BridgeView, coordinator: ()) {
-        view.router?.unregister(view)
-    }
-}
-
 /// 选项点击后收起承载 `UDMenu` 的浮层。`UDDropdown` 会把 `.anchoredPanel` 的 dismiss
 /// 经此环境注入到每个选项行；`UDMenu` 独立使用（不在下拉里）时默认 no-op。
 private struct UDMenuDismissKey: EnvironmentKey {
@@ -252,87 +112,6 @@ public extension EnvironmentValues {
     }
 }
 
-/// 单条菜单行（高亮由 `UDMenu` 管，鼠标悬停经 `onHover` 报上去）。`item.action` 非 nil 时整行可点（功能菜单）；
-/// 为 nil 时为纯展示（Gallery）。
-private struct UDMenuItemRow: View {
-    let item: UDMenuItem
-    /// 高亮（鼠标悬停或 ↑ ↓ 移到这里），由 `UDMenu` 统一管。
-    let highlighted: Bool
-    let onHover: (Bool) -> Void
-    /// 由 `UDDropdown` 注入：选中后收起浮层。独立 `UDMenu` 时为 no-op。
-    @Environment(\.udMenuDismiss) private var dismiss
-
-    public var body: some View {
-        if let action = item.action {
-            Button(action: { action(); dismiss() }) { rowBody }
-                .buttonStyle(.udPlain)
-                .accessibilityAddTraits(isMarked ? .isSelected : [])
-        } else {
-            rowBody
-                .accessibilityAddTraits(isMarked ? .isSelected : [])
-        }
-    }
-
-    /// 选中 / 勾选：读屏念「已选」，尾部对勾只是它的视觉表达。
-    private var isMarked: Bool { item.active || item.checked }
-
-    private var rowBody: some View {
-        HStack(spacing: 8) {
-            if let dotColor = item.dotColor {
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 6, height: 6)
-            } else if let systemImage = item.systemImage {
-                Image(systemName: systemImage)
-                    .font(UD.font(12.5))
-                    .foregroundStyle(foreground)
-                    .frame(width: 14)
-            }
-
-            Text(item.label)
-                .font(UD.font(12.5))
-                .foregroundStyle(foreground)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            if item.active || item.checked {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(UD.accentInk)
-                    .accessibilityHidden(true)
-            } else if let kbd = item.kbd {
-                Text(UFormat.shortcut(kbd))
-                    .font(UD.mono(10))
-                    .foregroundStyle(UD.text4)
-            }
-        }
-        .padding(.vertical, 7)
-        .padding(.horizontal, 9)
-        .background {
-            RoundedRectangle(cornerRadius: UD.Radius.sm)
-                .fill(background)
-        }
-        .contentShape(RoundedRectangle(cornerRadius: UD.Radius.sm))
-        .onHover(perform: onHover)
-    }
-
-    private var foreground: Color {
-        if item.danger { return UD.danger }
-        // v2「驾驶舱」样式：激活行文字与图标同用 accent 色。
-        return item.active || item.checked ? UD.accent : UD.text2
-    }
-
-    /// hover 行底。提成常量而非在 body 里现调 `UD.dyn`——理由见 `UD.dyn` 的注释。
-    private static let hoverBg = UD.dyn(.white(0.05), .black(0.05))
-
-    private var background: Color {
-        switch UDMenuRowFill(active: item.active, hovered: highlighted) {
-        case .selected: UD.rowSelected
-        case .hover: Self.hoverBg
-        case .none: .clear
-        }
-    }
-}
-
 /// 菜单行底色取哪一种。只有 `active` 铺选中底；`checked` 只打对勾，和没勾的一样只在 hover 时有底
 /// ——一列连着勾上的项铺满选中底会糊成一大块。
 nonisolated enum UDMenuRowFill: Equatable {
@@ -340,6 +119,509 @@ nonisolated enum UDMenuRowFill: Equatable {
 
     init(active: Bool, hovered: Bool) {
         self = active ? .selected : hovered ? .hover : .none
+    }
+}
+
+// MARK: - AppKit 原生列表
+
+/// 单条菜单行的纯展示投影（可比，供 cell 跳过无效重绘）。
+struct UDMenuRowVisual: Equatable {
+    let label: String
+    let systemImage: String?
+    let dotColor: Color?
+    let shortcut: String?
+    let active: Bool
+    let checked: Bool
+    let danger: Bool
+    let isDivider: Bool
+    let isInteractive: Bool
+
+    init(_ item: UDMenuItem) {
+        self.label = item.label
+        self.systemImage = item.systemImage
+        self.dotColor = item.dotColor
+        self.shortcut = item.kbd.map { UFormat.shortcut($0) }
+        self.active = item.active
+        self.checked = item.checked
+        self.danger = item.danger
+        self.isDivider = item.isDivider
+        self.isInteractive = item.action != nil
+    }
+}
+
+struct UDMenuRowEntry {
+    let key: String
+    let visual: UDMenuRowVisual
+    let action: (() -> Void)?
+}
+
+/// 把行数组包成引用传给 `NSViewRepresentable`，避免 SwiftUI 对大数组做逐元素反射比较，
+/// 同时缓存同一布局拍内按宽度算出的行高。
+@MainActor
+final class UDMenuPayload {
+    let rows: [UDMenuRowEntry]
+    private var cachedWidth: CGFloat?
+    private var cachedHeights: [CGFloat] = []
+    private var cachedTotalHeight: CGFloat = 0
+
+    init(items: [UDMenuItem]) {
+        self.rows = UDStableID.keyed(items, id: \.id).map { entry in
+            UDMenuRowEntry(key: entry.key, visual: UDMenuRowVisual(entry.item), action: entry.item.action)
+        }
+    }
+
+    func metrics(forWidth width: CGFloat) -> (heights: [CGFloat], total: CGFloat) {
+        if let cachedWidth, abs(cachedWidth - width) < 0.5 {
+            return (cachedHeights, cachedTotalHeight)
+        }
+        var heights: [CGFloat] = []
+        heights.reserveCapacity(rows.count)
+        var total: CGFloat = 0
+        for row in rows {
+            let h = UDMenuLayout.rowHeight(for: row.visual, width: width)
+            heights.append(h)
+            total += h
+        }
+        cachedWidth = width
+        cachedHeights = heights
+        cachedTotalHeight = total
+        return (heights, total)
+    }
+}
+
+@MainActor
+enum UDMenuLayout {
+    static let horizontalPadding: CGFloat = 9
+    static let verticalPadding: CGFloat = 7
+    static let spacing: CGFloat = 8
+    static let dotSize: CGFloat = 6
+    static let iconSlotWidth: CGFloat = 14
+    static let dividerHeight: CGFloat = 9
+    static let singleLineItemHeight: CGFloat = UDPanelNativeStyle.labelLineHeight + verticalPadding * 2
+    static let checkmarkWidth: CGFloat = ceil(
+        UDPanelNativeStyle.symbolSize("checkmark", pointSize: 11, weight: .semibold).width
+    )
+
+    static func rowHeight(for visual: UDMenuRowVisual, width: CGFloat) -> CGFloat {
+        if visual.isDivider { return dividerHeight }
+        var leading: CGFloat = 0
+        if visual.dotColor != nil {
+            leading = dotSize + spacing
+        } else if visual.systemImage != nil {
+            leading = iconSlotWidth + spacing
+        }
+        var trailing: CGFloat = 0
+        if visual.active || visual.checked {
+            trailing = checkmarkWidth + spacing
+        } else if let shortcut = visual.shortcut, !shortcut.isEmpty {
+            trailing = UDPanelNativeStyle.textWidth(shortcut, font: UDPanelNativeStyle.shortcutFont) + spacing
+        }
+        let labelWidth = max(0, width - horizontalPadding * 2 - leading - trailing)
+        let textHeight = UDPanelNativeStyle.wrappedTextHeight(
+            visual.label,
+            font: UDPanelNativeStyle.labelFont,
+            width: labelWidth
+        )
+        return textHeight + verticalPadding * 2
+    }
+}
+
+private struct UDMenuNativeList: NSViewRepresentable {
+    let payload: UDMenuPayload
+    let defaultWidth: CGFloat
+    let accent: AccentColor
+    let keyRouter: UDPanelKeyRouter?
+    let dismiss: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> UDPanelNativeScrollView {
+        let coord = context.coordinator
+        let scroll = coord.makeScrollView()
+        coord.dismiss = dismiss
+        coord.apply(payload: payload, width: defaultWidth, accent: accent)
+        scroll.syncKeyRouter(keyRouter) { [weak coord] key in
+            coord?.handleKey(key) ?? false
+        }
+        return scroll
+    }
+
+    func updateNSView(_ nsView: UDPanelNativeScrollView, context: Context) {
+        let coord = context.coordinator
+        coord.dismiss = dismiss
+        coord.apply(payload: payload, width: defaultWidth, accent: accent)
+        nsView.syncKeyRouter(keyRouter) { [weak coord] key in
+            coord?.handleKey(key) ?? false
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: UDPanelNativeScrollView, context: Context) -> CGSize? {
+        let width = proposal.width ?? defaultWidth
+        let totalHeight = payload.metrics(forWidth: width).total
+        return CGSize(width: width, height: proposal.height ?? totalHeight)
+    }
+
+    static func dismantleNSView(_ nsView: UDPanelNativeScrollView, coordinator: Coordinator) {
+        nsView.unregisterKeyRouter()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+        private static let cellID = NSUserInterfaceItemIdentifier("UDesignKit.UDMenu.cell")
+
+        var dismiss: () -> Void = {}
+        private var scrollView: UDPanelNativeScrollView?
+        private var rows: [UDMenuRowEntry] = []
+        private var rowHeights: [CGFloat] = []
+        private var totalHeight: CGFloat = 0
+        private var rowIndexByKey: [String: Int] = [:]
+        private var navigableKeys: [String] = []
+        private var firstActiveNavigableKey: String?
+        private var appliedWidth: CGFloat = -1
+        private var appliedAccent: AccentColor?
+        private var didInitialScroll = false
+
+        /// 当前高亮行键（鼠标悬停与 ↑ ↓ 共用），不走 SwiftUI `@State`。
+        private(set) var highlightedKey: String?
+
+        func makeScrollView() -> UDPanelNativeScrollView {
+            if let scrollView { return scrollView }
+            let scroll = UDPanelNativeScrollView(columnIdentifier: "UDesignKit.UDMenu.column")
+            let table = scroll.tableView
+            table.dataSource = self
+            table.delegate = self
+            table.rowHeight = UDMenuLayout.singleLineItemHeight
+            table.onHoverRow = { [weak self] row in self?.handleHover(row: row) }
+            table.onClickRow = { [weak self] row in self?.handleClick(row: row) }
+            scroll.onLayoutReady = { [weak self] in self?.handleLayoutReady() }
+            self.scrollView = scroll
+            return scroll
+        }
+
+        func apply(payload: UDMenuPayload, width: CGFloat, accent: AccentColor) {
+            let newRows = payload.rows
+            let metrics = payload.metrics(forWidth: width)
+            let widthChanged = abs(appliedWidth - width) > 0.5
+            let accentChanged = appliedAccent != nil && appliedAccent != accent
+            let structureChanged = widthChanged
+                || rows.count != newRows.count
+                || zip(rows, newRows).contains { $0.key != $1.key }
+                || zip(rowHeights, metrics.heights).contains { abs($0 - $1) > 0.5 }
+
+            let oldVisuals = rows.map(\.visual)
+            rows = newRows
+            rowHeights = metrics.heights
+            totalHeight = metrics.total
+            appliedWidth = width
+            appliedAccent = accent
+
+            rebuildIndices()
+
+            if let key = highlightedKey, rowIndexByKey[key] == nil {
+                highlightedKey = nil
+            }
+
+            guard let scrollView else { return }
+            scrollView.updateColumnWidth(width)
+            let table = scrollView.tableView
+
+            if structureChanged {
+                table.reloadData()
+            } else {
+                table.enumerateAvailableRowViews { rowView, index in
+                    guard index >= 0, index < rows.count else { return }
+                    let visualChanged = index >= oldVisuals.count || oldVisuals[index] != rows[index].visual
+                    if visualChanged || accentChanged,
+                       let cell = rowView.view(atColumn: 0) as? UDMenuNativeCellView {
+                        configure(cell, at: index)
+                        if accentChanged { cell.needsDisplay = true }
+                    }
+                }
+            }
+            scrollView.updateOverflowState(totalContentHeight: totalHeight)
+            performInitialScrollIfNeeded()
+        }
+
+        private func rebuildIndices() {
+            rowIndexByKey.removeAll(keepingCapacity: true)
+            rowIndexByKey.reserveCapacity(rows.count)
+            navigableKeys.removeAll(keepingCapacity: true)
+            firstActiveNavigableKey = nil
+            for (index, row) in rows.enumerated() {
+                rowIndexByKey[row.key] = index
+                if !row.visual.isDivider && row.action != nil {
+                    navigableKeys.append(row.key)
+                    if firstActiveNavigableKey == nil, row.visual.active {
+                        firstActiveNavigableKey = row.key
+                    }
+                }
+            }
+        }
+
+        private func handleLayoutReady() {
+            guard let scrollView else { return }
+            scrollView.updateOverflowState(totalContentHeight: totalHeight)
+            performInitialScrollIfNeeded()
+        }
+
+        private func performInitialScrollIfNeeded() {
+            guard !didInitialScroll, let scrollView, scrollView.bounds.height > 0.5 else { return }
+            guard totalHeight > scrollView.bounds.height + 0.5 else { return }
+            guard let activeIndex = rows.firstIndex(where: { !$0.visual.isDivider && ($0.visual.active || $0.visual.checked) }) else {
+                return
+            }
+            didInitialScroll = true
+            scrollView.scrollRowToCenter(activeIndex)
+        }
+
+        private func handleHover(row: Int) {
+            guard row >= 0, row < rows.count, !rows[row].visual.isDivider else {
+                setHighlightedKey(nil)
+                return
+            }
+            setHighlightedKey(rows[row].key)
+        }
+
+        private func handleClick(row: Int) {
+            guard row >= 0, row < rows.count else { return }
+            let entry = rows[row]
+            guard !entry.visual.isDivider, let action = entry.action else { return }
+            action()
+            dismiss()
+        }
+
+        func handleKey(_ key: UDPanelNavigationKey) -> Bool {
+            guard !navigableKeys.isEmpty else { return false }
+            switch key {
+            case .confirm:
+                guard let highlightedKey,
+                      let index = rowIndexByKey[highlightedKey],
+                      let action = rows[index].action
+                else { return false }
+                action()
+                dismiss()
+                return true
+            case .up, .down:
+                let next = UDMenuHighlight.next(
+                    key == .down ? .down : .up,
+                    in: navigableKeys,
+                    current: highlightedKey,
+                    selected: firstActiveNavigableKey
+                )
+                setHighlightedKey(next)
+                if let next, let index = rowIndexByKey[next] {
+                    scrollView?.tableView.scrollRowToVisible(index)
+                }
+                return true
+            }
+        }
+
+        private func setHighlightedKey(_ key: String?) {
+            guard highlightedKey != key else { return }
+            let oldKey = highlightedKey
+            highlightedKey = key
+            guard let table = scrollView?.tableView else { return }
+            if let oldKey, let oldIndex = rowIndexByKey[oldKey],
+               let cell = table.view(atColumn: 0, row: oldIndex, makeIfNecessary: false) as? UDMenuNativeCellView {
+                cell.setHighlighted(false)
+            }
+            if let key, let newIndex = rowIndexByKey[key],
+               let cell = table.view(atColumn: 0, row: newIndex, makeIfNecessary: false) as? UDMenuNativeCellView {
+                cell.setHighlighted(true)
+            }
+        }
+
+        private func configure(_ cell: UDMenuNativeCellView, at row: Int) {
+            let entry = rows[row]
+            cell.configure(visual: entry.visual, highlighted: entry.key == highlightedKey)
+            cell.onPress = entry.action == nil ? nil : { [weak self, key = entry.key] in
+                guard let self, let idx = self.rowIndexByKey[key], let action = self.rows[idx].action else { return }
+                action()
+                self.dismiss()
+            }
+        }
+
+        // MARK: NSTableViewDataSource / NSTableViewDelegate
+
+        func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+            row < rowHeights.count ? rowHeights[row] : UDMenuLayout.singleLineItemHeight
+        }
+
+        func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            UDPanelNativeRowView.dequeue(in: tableView, owner: self)
+        }
+
+        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+            let cell = (tableView.makeView(withIdentifier: Self.cellID, owner: self) as? UDMenuNativeCellView)
+                ?? {
+                    let view = UDMenuNativeCellView()
+                    view.identifier = Self.cellID
+                    return view
+                }()
+            configure(cell, at: row)
+            return cell
+        }
+    }
+}
+
+/// 单条菜单行的自绘视图：透明底、仅在内容 / 高亮 / 外观变更时 `needsDisplay`。
+final class UDMenuNativeCellView: UDPanelNativeCellView {
+    private var visual: UDMenuRowVisual?
+    private var highlighted = false
+    var onPress: (() -> Void)?
+
+    func configure(visual: UDMenuRowVisual, highlighted: Bool) {
+        if self.visual == visual {
+            setHighlighted(highlighted)
+            return
+        }
+        self.visual = visual
+        self.highlighted = highlighted
+        refreshAccessibility()
+        needsDisplay = true
+    }
+
+    func setHighlighted(_ value: Bool) {
+        guard highlighted != value else { return }
+        highlighted = value
+        needsDisplay = true
+    }
+
+    private func refreshAccessibility() {
+        guard let visual else {
+            setAccessibilityElement(false)
+            return
+        }
+        if visual.isDivider {
+            setAccessibilityElement(false)
+            return
+        }
+        setAccessibilityElement(true)
+        setAccessibilityRole(visual.isInteractive ? .button : .staticText)
+        setAccessibilityLabel(visual.label)
+        setAccessibilitySelected(visual.active || visual.checked)
+        setAccessibilityEnabled(true)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let onPress else { return false }
+        onPress()
+        return true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let visual else { return }
+        if visual.isDivider {
+            NSColor(UD.border).setFill()
+            NSRect(x: 2, y: 4, width: max(0, bounds.width - 4), height: 1).fill()
+            return
+        }
+
+        switch UDMenuRowFill(active: visual.active, hovered: highlighted) {
+        case .selected:
+            NSColor(UD.rowSelected).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: UD.Radius.sm, yRadius: UD.Radius.sm).fill()
+        case .hover:
+            UDPanelNativeStyle.hoverBackground.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: UD.Radius.sm, yRadius: UD.Radius.sm).fill()
+        case .none:
+            break
+        }
+
+        let foreground: NSColor = if visual.danger {
+            NSColor(UD.danger)
+        } else if visual.active || visual.checked {
+            NSColor(UD.accent)
+        } else {
+            NSColor(UD.text2)
+        }
+
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        let midY = bounds.midY
+        var leadingInset = UDMenuLayout.horizontalPadding
+        var trailingInset = UDMenuLayout.horizontalPadding
+
+        func rectX(leading offset: CGFloat, width w: CGFloat) -> CGFloat {
+            isRTL ? bounds.width - offset - w : offset
+        }
+        func rectX(trailing offset: CGFloat, width w: CGFloat) -> CGFloat {
+            isRTL ? offset : bounds.width - offset - w
+        }
+
+        if let dotColor = visual.dotColor {
+            NSColor(dotColor).setFill()
+            let r = UDMenuLayout.dotSize
+            let dotX = rectX(leading: leadingInset, width: r)
+            NSBezierPath(ovalIn: NSRect(x: dotX, y: midY - r / 2, width: r, height: r)).fill()
+            leadingInset += r + UDMenuLayout.spacing
+        } else if let systemImage = visual.systemImage {
+            let slotX = rectX(leading: leadingInset, width: UDMenuLayout.iconSlotWidth)
+            UDPanelNativeStyle.drawSymbol(
+                systemImage,
+                pointSize: 12.5,
+                weight: .regular,
+                color: foreground,
+                center: NSPoint(x: slotX + UDMenuLayout.iconSlotWidth / 2, y: midY)
+            )
+            leadingInset += UDMenuLayout.iconSlotWidth + UDMenuLayout.spacing
+        }
+
+        if visual.active || visual.checked {
+            let cw = UDMenuLayout.checkmarkWidth
+            let cx = rectX(trailing: trailingInset, width: cw)
+            UDPanelNativeStyle.drawSymbol(
+                "checkmark",
+                pointSize: 11,
+                weight: .semibold,
+                color: NSColor(UD.accentInk),
+                center: NSPoint(x: cx + cw / 2, y: midY)
+            )
+            trailingInset += cw + UDMenuLayout.spacing
+        } else if let shortcut = visual.shortcut, !shortcut.isEmpty {
+            let kw = UDPanelNativeStyle.textWidth(shortcut, font: UDPanelNativeStyle.shortcutFont)
+            UDPanelNativeStyle.drawSingleLine(
+                shortcut,
+                font: UDPanelNativeStyle.shortcutFont,
+                color: NSColor(UD.text4),
+                x: rectX(trailing: trailingInset, width: kw),
+                width: kw,
+                centerY: midY,
+                alignment: isRTL ? .left : .right
+            )
+            trailingInset += kw + UDMenuLayout.spacing
+        }
+
+        let labelWidth = max(0, bounds.width - leadingInset - trailingInset)
+        let labelX = rectX(leading: leadingInset, width: labelWidth)
+        let textAlignment: NSTextAlignment = isRTL ? .right : .left
+        if bounds.height <= UDMenuLayout.singleLineItemHeight + 0.5 {
+            UDPanelNativeStyle.drawSingleLine(
+                visual.label,
+                font: UDPanelNativeStyle.labelFont,
+                color: foreground,
+                x: labelX,
+                width: labelWidth,
+                centerY: midY,
+                alignment: textAlignment
+            )
+        } else {
+            UDPanelNativeStyle.drawWrapped(
+                visual.label,
+                font: UDPanelNativeStyle.labelFont,
+                color: foreground,
+                rect: NSRect(
+                    x: labelX,
+                    y: UDMenuLayout.verticalPadding,
+                    width: labelWidth,
+                    height: max(0, bounds.height - UDMenuLayout.verticalPadding * 2)
+                ),
+                alignment: textAlignment
+            )
+        }
     }
 }
 

@@ -43,11 +43,13 @@ public struct UDAgentToolTrace: View {
     }
 
     public var body: some View {
+        // 同一帧里头部字符数与展开后的截断提示共用一次长度解析，未传 `resultLength` 时也不数两遍。
+        let resolvedLength = result.map { resultLength ?? $0.count }
         VStack(alignment: .leading, spacing: 6) {
             Button {
                 withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
             } label: {
-                header.contentShape(Rectangle())
+                header(resultLength: resolvedLength).contentShape(Rectangle())
             }
             .buttonStyle(.udPlain)
 
@@ -62,7 +64,7 @@ public struct UDAgentToolTrace: View {
                         .environment(\.layoutDirection, .leftToRight)
                 }
                 if let result {
-                    Text(Self.truncated(result, length: resultLength))
+                    Text(Self.truncated(result, length: resolvedLength))
                         .font(UD.mono(11))
                         .foregroundStyle(status == .failed ? UD.danger : UD.text2)
                         .textSelection(.enabled)
@@ -93,7 +95,7 @@ public struct UDAgentToolTrace: View {
 
     private static let failedStroke = UD.danger.opacity(0.4)
 
-    private var header: some View {
+    private func header(resultLength: Int?) -> some View {
         HStack(spacing: 6) {
             statusGlyph
             Text(name)
@@ -107,8 +109,8 @@ public struct UDAgentToolTrace: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: 4)
-            if let result {
-                Text(resultLabel(resultLength ?? result.count))
+            if let resultLength {
+                Text(resultLabel(resultLength))
                     .font(UD.font(9.5))
                     .foregroundStyle(UD.text4)
             }

@@ -86,10 +86,21 @@ public struct UDSessionsDropdown: View {
     private static let listMaxHeight: CGFloat = 320
 
     private var list: some View {
-        UDCappedScroll(maxHeight: Self.listMaxHeight) {
-            VStack(spacing: 1) {
-                ForEach(UDStableID.keyed(sessions, id: \.id), id: \.key) { entry in
-                    row(entry.item)
+        let entries = UDStableID.keyed(sessions, id: \.id)
+        return UDCappedScroll(maxHeight: Self.listMaxHeight) {
+            Group {
+                if entries.count > 20 {
+                    LazyVStack(spacing: 1) {
+                        ForEach(entries, id: \.key) { entry in
+                            row(entry.item)
+                        }
+                    }
+                } else {
+                    VStack(spacing: 1) {
+                        ForEach(entries, id: \.key) { entry in
+                            row(entry.item)
+                        }
+                    }
                 }
             }
             .padding(4)
@@ -132,6 +143,17 @@ public struct UDSessionsDropdown: View {
     // MARK: - 尾部
 
     private var footer: some View {
+        UDSessionsDropdownFooter(onNew: onNew)
+    }
+}
+
+/// 独立的底部「新建对话」按钮：把 `hovered` 隔离在子视图内，悬停时不再触发
+/// `UDSessionsDropdown.body` 重求值、`UDStableID.keyed` 重算与整张会话列表 diff。
+private struct UDSessionsDropdownFooter: View {
+    let onNew: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
         Button(action: onNew) {
             HStack(spacing: 8) {
                 Image(systemName: "plus")
@@ -147,20 +169,14 @@ public struct UDSessionsDropdown: View {
             .padding(.vertical, 9)
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(footerBackground)
+            .background(hovered ? UD.panelHover : .clear)
             .overlay(alignment: .top) {
                 Rectangle().fill(UD.border).frame(height: 1)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)
-        .onHover { footerHovered = $0 }
-    }
-
-    @State private var footerHovered = false
-
-    private var footerBackground: Color {
-        footerHovered ? UD.panelHover : .clear
+        .onHover { hovered = $0 }
     }
 }
 

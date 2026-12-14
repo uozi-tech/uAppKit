@@ -58,16 +58,18 @@ private struct HistoryList: View {
     let onDelete: (ChatSession) -> Void
 
     /// 一行要显示的东西，打开浮层时取一次：`preview` 要扫一遍该会话的全部消息，
-    /// 不能留在 `body` 里每次求值都算。
+    /// `relativeTime` 要跑相对时间格式化，都不能留在 `body` 里每次求值都算。
     struct Entry: Identifiable {
         let session: ChatSession
         let id: PersistentIdentifier
         let preview: String
+        let relativeTime: String
 
         @MainActor init(_ session: ChatSession) {
             self.session = session
             id = session.persistentModelID
             preview = session.preview
+            relativeTime = UFormat.relative(session.updatedAt)
         }
     }
 
@@ -84,7 +86,7 @@ private struct HistoryList: View {
                     .padding(.vertical, 18)
             } else {
                 ScrollView {
-                    VStack(spacing: 1) {
+                    LazyVStack(spacing: 1) {
                         ForEach(entries) { entry in
                             row(entry)
                         }
@@ -135,7 +137,7 @@ private struct HistoryList: View {
                             .foregroundStyle(isActive ? UD.text : UD.text2)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(UFormat.relative(session.updatedAt))
+                        Text(entry.relativeTime)
                             .font(UD.font(10))
                             .foregroundStyle(UD.text3)
                     }

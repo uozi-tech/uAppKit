@@ -94,6 +94,9 @@ public final class AgentRuntimeSession<Context: Sendable> {
     /// 面板行的输入（`messages` / `messageIDs` / `userDisplayOverrides` / `runningToolCallID`）
     /// 每变一次加一。流式文字、状态变化不动它：面板据此判断缓存的行还能不能用。
     @ObservationIgnored package private(set) var transcriptRevision = 0
+    /// 整段消息被清空或整体替换（`reset` / `restore`）时加一；常规尾部 `append` 与 `runningToolCallID`
+    /// 切换不动它，让 `AgentRuntimeUI` 可以在缓存上做 O(1) 增量更新而不是 O(N) 重折整段历史。
+    @ObservationIgnored package private(set) var transcriptFullRebuildEpoch = 0
     /// AgentRuntimeUI 的面板行缓存。行的类型在 UI 层，这里只按修订号存一份，免得每次流式刷新
     /// （每 50ms）都把整段对话重新折一遍。
     @ObservationIgnored package var transcriptCache: (revision: Int, value: any Sendable)?
@@ -279,6 +282,7 @@ public final class AgentRuntimeSession<Context: Sendable> {
     /// 新对话：清空一切，审批门的本会话放行列表一并清掉。
     public func reset() {
         abandonInflightTurn()
+        transcriptFullRebuildEpoch &+= 1
         runningToolCallID = nil
         messageIDs.removeAll()
         messages.removeAll()
@@ -295,6 +299,7 @@ public final class AgentRuntimeSession<Context: Sendable> {
     /// （应用退出 / 崩溃）：补上「中断」结果，否则接着聊的第一轮就会被拒。
     public func restore(messages restored: [AgentMessage], displayOverrides: [Int: String] = [:]) {
         abandonInflightTurn()
+        transcriptFullRebuildEpoch &+= 1
         clearQueue()
         clearStreaming()
         runningToolCallID = nil

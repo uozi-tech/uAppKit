@@ -93,6 +93,71 @@ final class AgentRuntimeUITests: XCTestCase {
         XCTAssertEqual(session.transcriptCache?.revision, session.transcriptRevision)
     }
 
+    /// 增量缓存全生命周期等价性闸门：每一步 append / 工具执行 / 失败结果 / 别名 / reset / restore
+    /// 产生的 `session.transcriptItems` 都必须与纯函数 `AgentTranscriptItems.make` 全量重算完全一致，
+    /// 且每条带结果的工具调用都预计算了 `resultLength`。
+    func testIncrementalTranscriptCacheMatchesFullRebuildAcrossLifecycle() async throws {
+        let queue = AgentApprovalQueue()
+        let provider = MultiToolProvider()
+        let session = AgentRuntimeSession(
+            provider: provider, model: "m",
+            tools: AgentToolRegistry<Int>(tools: [EchoTool(), FailingTool()]),
+            environment: .fixed(systemPrompt: "", toolContext: 0),
+            approvalGate: InteractiveApprovalGate(presenter: queue.presenter))
+
+        func assertParity(_ label: String) {
+            let incremental = session.transcriptItems
+            let full = AgentTranscriptItems.make(
+                messages: session.messages,
+                messageIDs: session.messageIDs,
+                displayOverrides: session.userDisplayOverrides,
+                runningToolCallID: session.runningToolCallID)
+            XCTAssertEqual(incremental, full, "增量缓存与全量重算不一致：\(label)")
+            for item in incremental {
+                if case .assistant(_, let calls) = item.kind {
+                    for call in calls {
+                        XCTAssertEqual(call.resultLength, call.result?.count, "resultLength 应缓存字符数：\(label)")
+                    }
+                }
+            }
+        }
+
+        assertParity("初始空会话")
+        await session.submit("expanded prompt", displayAs: "/check")
+        assertParity("多工具轮次结束后")
+
+        // 验证两条工具调用分别落入 succeeded 与 failed，且预存了字符数
+        let assistantCalls: [AgentToolCallItem] = session.transcriptItems.compactMap { item in
+            if case .assistant(_, let calls) = item.kind, !calls.isEmpty { return calls }
+            return nil
+        }.flatMap { $0 }
+        XCTAssertEqual(assistantCalls.map(\.status), [.succeeded, .failed])
+        XCTAssertEqual(assistantCalls[0].resultLength, "ok-12345".count)
+        XCTAssertNotNil(assistantCalls[1].resultLength)
+
+        // restore 与 reset 触发整段重建 epoch
+        session.restore(messages: [
+            .user("u1"),
+            .toolResult(toolCallID: "orphan-1", content: "孤儿结果", isError: false),
+        ])
+        assertParity("restore 后含孤儿结果")
+        session.reset()
+        assertParity("reset 清空后")
+    }
+
+    /// 只能盯源文本：输入区草稿状态收进独立子视图 `UDAgentPanelInputArea`，`UDAgentPanel` 本体不持有 `@State draft`。
+    func testPanelSourceGuardsForComposerIsolationAndToolLengthForwarding() throws {
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/AgentRuntimeUI/UDAgentPanel.swift")
+        let panel = try String(contentsOf: file, encoding: .utf8)
+        let inputAreaStart = try XCTUnwrap(panel.range(of: "struct UDAgentPanelInputArea"))
+        let panelOnly = panel[..<inputAreaStart.lowerBound]
+        XCTAssertFalse(panelOnly.contains("var draft ="), "UDAgentPanel 本体不持有草稿状态，避免击键触发消息流重算")
+        XCTAssertFalse(panelOnly.contains("session.queuedMessages"), "排队列表由输入区子视图读取，不触发消息流重算")
+        XCTAssertTrue(panel.contains("resultLength: item.resultLength"), "默认工具卡应透传预计算的 resultLength")
+    }
+
     /// 只能盯源文本：没选模型时发送不清草稿；流式文字只在独立的末尾视图里读。
     func testPanelSourceGuardsForDraftAndFooter() throws {
         let file = URL(fileURLWithPath: #filePath)
@@ -187,6 +252,45 @@ final class AgentRuntimeUITests: XCTestCase {
         hosting.layoutSubtreeIfNeeded()
         XCTAssertEqual(session.messages.last, .assistant(content: "done", toolCalls: []))
     }
+
+    /// 历史下拉列表使用 LazyVStack + 限高：短列表贴合内容，长列表限高 320 且不一次性构造全部 100 行。
+    func testHistoryListLazyScrollSizingAndLaziness() async throws {
+        final class Counter { var built = Set<Int>() }
+        struct ProbeList: View {
+            let count: Int
+            let counter: Counter
+            var body: some View {
+                ScrollView {
+                    LazyVStack(spacing: 1) {
+                        ForEach(0..<count, id: \.self) { i in
+                            let _ = counter.built.insert(i)
+                            Text("Session \(i)").frame(height: 36)
+                        }
+                    }
+                    .padding(4)
+                }
+                .frame(maxHeight: 320)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 290)
+            }
+        }
+
+        let shortCounter = Counter()
+        let shortHost = host(ProbeList(count: 2, counter: shortCounter), size: NSSize(width: 290, height: 400))
+        let shortHeight = shortHost.fittingSize.height
+        XCTAssertGreaterThan(shortHeight, 60, "2 行列表不应塌缩成 0 高：\(shortHeight)")
+        XCTAssertLessThan(shortHeight, 150, "2 行列表应贴内容高，不撑满 320：\(shortHeight)")
+
+        let longCounter = Counter()
+        let longHost = host(ProbeList(count: 100, counter: longCounter), size: NSSize(width: 290, height: 400))
+        for _ in 0..<3 {
+            longHost.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertLessThanOrEqual(longHost.fittingSize.height, 325, "100 行列表应限高 320：\(longHost.fittingSize.height)")
+        XCTAssertGreaterThan(longHost.fittingSize.height, 250, "100 行列表应撑到 320 上限：\(longHost.fittingSize.height)")
+        XCTAssertLessThan(longCounter.built.count, 100, "LazyVStack 不应一次性构造全部 100 行，实际构造 \(longCounter.built.count) 行")
+    }
     #endif
 }
 
@@ -194,6 +298,37 @@ private struct AskTool: AgentTool {
     var schema: AgentToolSchema { AgentToolSchema(name: "ask", description: "", parametersJSON: "{}") }
     func approvalRequirement(arguments: String) -> AgentToolApprovalRequirement { .ask(subject: "do it") }
     func run(arguments: String, context: Int) async throws -> AgentToolResult { AgentToolResult(content: "ran") }
+}
+
+private struct EchoTool: AgentTool {
+    var schema: AgentToolSchema { AgentToolSchema(name: "echo", description: "", parametersJSON: "{}") }
+    func approvalRequirement(arguments: String) -> AgentToolApprovalRequirement { .none }
+    func run(arguments: String, context: Int) async throws -> AgentToolResult { AgentToolResult(content: "ok-12345") }
+}
+
+private struct FailingTool: AgentTool {
+    var schema: AgentToolSchema { AgentToolSchema(name: "fail", description: "", parametersJSON: "{}") }
+    func approvalRequirement(arguments: String) -> AgentToolApprovalRequirement { .none }
+    func run(arguments: String, context: Int) async throws -> AgentToolResult { AgentToolResult(content: "boom", isError: true) }
+}
+
+private final class MultiToolProvider: AgentLLMProvider, @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+
+    func stream(_ request: AgentChatRequest) -> AsyncThrowingStream<LLMEvent, Error> {
+        let n = lock.withLock { calls += 1; return calls }
+        return AsyncThrowingStream { continuation in
+            if n == 1 {
+                continuation.yield(.text("先跑两个工具"))
+                continuation.yield(.toolCall(LLMToolCall(id: "t1", name: "echo", argumentsJSON: "{}")))
+                continuation.yield(.toolCall(LLMToolCall(id: "t2", name: "fail", argumentsJSON: "{}")))
+            } else {
+                continuation.yield(.text("全部完成"))
+            }
+            continuation.finish()
+        }
+    }
 }
 
 private final class PanelProvider: AgentLLMProvider, @unchecked Sendable {

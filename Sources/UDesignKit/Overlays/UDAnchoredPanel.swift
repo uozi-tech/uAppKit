@@ -182,7 +182,11 @@ public extension View {
         becomesKey: Bool = false,
         @ViewBuilder content: @escaping (_ dismiss: @escaping () -> Void) -> PanelContent
     ) -> some View {
-        background(AnchoredPanelPresenter(isPresented: isPresented, gap: gap, alignment: alignment, becomesKey: becomesKey, content: content))
+        background {
+            if isPresented.wrappedValue {
+                AnchoredPanelPresenter(isPresented: isPresented, gap: gap, alignment: alignment, becomesKey: becomesKey, content: content)
+            }
+        }
     }
 }
 
@@ -199,6 +203,7 @@ private struct AnchoredPanelPresenter<PanelContent: View>: NSViewRepresentable {
         let view = PassthroughAnchorView()
         let coord = context.coordinator
         view.onMoveToWindow = { [weak coord] in coord?.anchorMovedToWindow() }
+        view.onLayout = { [weak coord] in coord?.anchorLayoutChanged() }
         return view
     }
 
@@ -217,7 +222,7 @@ private struct AnchoredPanelPresenter<PanelContent: View>: NSViewRepresentable {
         // 改 frame——否则 NSHostingView 定格在呈现时的 fittingSize，缩小的内容会被垂直居中。
         coord.buildContent = { [weak coord] availableHeight in
             AnyView(
-                content(dismiss)
+                UDPanelContentHost(dismiss: dismiss, content: content)
                     .environment(\.udPanelAvailableHeight, availableHeight)
                     .environment(\.udPanelKeyRouter, coord?.keyRouter)
                     .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
@@ -257,13 +262,14 @@ private struct AnchoredPanelPresenter<PanelContent: View>: NSViewRepresentable {
         /// 本次呈现注入内容的可用高度（nil = 自然高度放得下）；刷新内容时沿用，不重新定方向。
         private var availableHeight: CGFloat?
         private var localMonitor: Any?
-        /// 宿主要求的展开状态。锚点还没进窗口时 `present()` 无从定位，记下来等锚点进窗口再补开。
+        /// 宿主要求的展开状态。锚点还没进窗口或尚未布局时 `present()` 无从定位，记下来等就绪再补开。
         private var wantsPresented = false
+        private var deferredZeroBoundsPresentScheduled = false
 
         func setPresented(_ presented: Bool) {
             wantsPresented = presented
             if presented {
-                if panel == nil { present() } else { refreshContent() }
+                if panel == nil { presentIfReady() } else { refreshContent() }
             } else {
                 tearDown()
             }
@@ -273,8 +279,35 @@ private struct AnchoredPanelPresenter<PanelContent: View>: NSViewRepresentable {
         /// 可能晚于 `updateNSView`：展开请求先到、锚点还没有 `window` 时 `present()` 只能放弃，
         /// 不在这里补开的话这次展开就丢了（binding 已是 true，再按触发器反而是收起）。
         func anchorMovedToWindow() {
-            guard wantsPresented, panel == nil, anchor?.window != nil else { return }
-            present()
+            presentIfReady()
+        }
+
+        /// 锚点尺寸 / 位置落地或变化（`PassthroughAnchorView.frame` / `layout`）：
+        /// 懒挂载的锚点进窗口时可能还是 `.zero`，等真实尺寸到位再展开；已展开则同步重新对齐。
+        func anchorLayoutChanged() {
+            if panel != nil {
+                reposition()
+            } else {
+                presentIfReady()
+            }
+        }
+
+        private func presentIfReady() {
+            guard wantsPresented, panel == nil, let anchor, anchor.window != nil else { return }
+            if anchor.bounds.width > 0 && anchor.bounds.height > 0 {
+                deferredZeroBoundsPresentScheduled = false
+                present()
+            } else if !deferredZeroBoundsPresentScheduled {
+                // 锚点刚挂进窗口，bounds 可能尚未由 SwiftUI 写入；等 onLayout 落地后再展开。
+                // 兜底：若触发视图本身就是 0×0，下一拍仍照常展开，不丢掉呈现。
+                deferredZeroBoundsPresentScheduled = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.deferredZeroBoundsPresentScheduled = false
+                    guard self.wantsPresented, self.panel == nil, self.anchor?.window != nil else { return }
+                    self.present()
+                }
+            }
         }
 
         /// 已展开时宿主再次求值（内容依赖的状态变了，如模型列表加载完）：用最新的 content 替换 rootView。
@@ -322,7 +355,7 @@ private struct AnchoredPanelPresenter<PanelContent: View>: NSViewRepresentable {
             panel.animationBehavior = .none
             panel.hidesOnDeactivate = false
             panel.becomesKeyOnlyIfNeeded = true
-            panel.appearance = appearance ?? parent.appearance
+            panel.appearance = anchor.effectiveAppearance
             panel.contentView = hosting
             self.panel = panel
             self.hosting = hosting
@@ -397,7 +430,10 @@ private struct AnchoredPanelPresenter<PanelContent: View>: NSViewRepresentable {
             let y: CGFloat = opensUpward
                 ? onScreen.maxY + gap - inset
                 : onScreen.minY - gap + inset - panel.frame.height
-            panel.setFrameOrigin(NSPoint(x: x, y: y))
+            let origin = NSPoint(x: x, y: y)
+            if panel.frame.origin != origin {
+                panel.setFrameOrigin(origin)
+            }
         }
 
         private func installDismissMonitor() {
@@ -425,6 +461,8 @@ private struct AnchoredPanelPresenter<PanelContent: View>: NSViewRepresentable {
         }
 
         func tearDown() {
+            wantsPresented = false
+            deferredZeroBoundsPresentScheduled = false
             if let m = localMonitor { NSEvent.removeMonitor(m); localMonitor = nil }
             if let panel {
                 // 面板里的输入框（搜索框）还在编辑时，收起会让字段编辑器 resign，AppKit 当场把攒着的拼写 /
@@ -520,6 +558,18 @@ enum UDAnchoredPanelEvents {
     }
 }
 
+/// 把 `content(dismiss)` 的求值留在面板自身 `NSHostingView` 的 `View.body` 里：
+/// 即使 `present()` 因锚点刚挂载进窗口 / 等待非零 bounds 而延后执行，闭包里读到的 `@Observable`
+/// 属性仍会被面板自己的 Observation 跟踪捕获，状态更新时自动刷新面板内容且保留内部 `@State`。
+private struct UDPanelContentHost<PanelContent: View>: View {
+    let dismiss: () -> Void
+    let content: (_ dismiss: @escaping () -> Void) -> PanelContent
+
+    var body: some View {
+        content(dismiss)
+    }
+}
+
 /// 无边框 NSWindow 默认 `canBecomeKey == false`——面板里放 TextField（搜索框）时用本子类
 /// 放行成 key，`.nonactivatingPanel` 语义保留（成 key 不激活 app、不抢别家前台）。
 private final class UDKeyableBorderlessPanel: NSPanel {
@@ -532,8 +582,39 @@ private final class UDKeyableBorderlessPanel: NSPanel {
 final class PassthroughAnchorView: NSView {
     /// 进出窗口时通知呈现器（展开请求可能早于锚点进窗口，见 `anchorMovedToWindow`）。
     var onMoveToWindow: (() -> Void)?
+    /// 尺寸 / 位置落地或变化时通知呈现器（懒挂载的锚点进窗口时可能还是 `.zero`，见 `anchorLayoutChanged`）。
+    var onLayout: (() -> Void)?
+    private var isSettingFrame = false
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override var frame: NSRect {
+        get { super.frame }
+        set {
+            let changed = super.frame != newValue
+            isSettingFrame = true
+            super.frame = newValue
+            isSettingFrame = false
+            if changed { onLayout?() }
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = frame.size != newSize
+        super.setFrameSize(newSize)
+        if changed, !isSettingFrame { onLayout?() }
+    }
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        let changed = frame.origin != newOrigin
+        super.setFrameOrigin(newOrigin)
+        if changed, !isSettingFrame { onLayout?() }
+    }
+
+    override func layout() {
+        super.layout()
+        onLayout?()
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

@@ -1,4 +1,9 @@
 import SwiftUI
+#if canImport(AppKit)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 
 /// uTerm DesignKit 按钮族 —— 设计稿 v2「填充即边界」Buttons 组。
 ///
@@ -308,6 +313,7 @@ struct UDSpinningIcon<Content: View>: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.udIconForegroundColor) private var iconForegroundColor
     /// 这一轮开始转的时刻；转完收尾后清空。
     @State private var spinStart: Date?
     /// 不再转了：转到这个时刻（整圈）停。
@@ -332,10 +338,22 @@ struct UDSpinningIcon<Content: View>: View {
                 content.opacity(isSpinning ? 0.5 : 1)
             } else if let spinStart {
                 let pivot = anchor()
-                TimelineView(.animation) { context in
-                    let date = stopAt.map { min(context.date, $0) } ?? context.date
-                    content.rotationEffect(Self.angle(at: date, since: spinStart), anchor: pivot)
-                }
+                // 原树里的 `content` 透明占位，保留精确尺寸与辅助功能语义；实际旋转下沉到
+                // Core Animation（见 `UDMotion.swift`），转圈期间主线程 0Hz SwiftUI 重绘，
+                // 窗口不可见时零合成开销。
+                content
+                    .opacity(0)
+                    .overlay {
+                        UDSpinningIconHost(
+                            content: content,
+                            anchor: pivot,
+                            spinStart: spinStart,
+                            stopAt: stopAt,
+                            period: Self.period,
+                            foregroundColor: iconForegroundColor
+                        )
+                        .accessibilityHidden(true)
+                    }
             } else {
                 content
             }
@@ -360,6 +378,348 @@ struct UDSpinningIcon<Content: View>: View {
     }
 }
 
+extension EnvironmentValues {
+    /// 图标钮风格把前景色透传给 `UDSpinningIcon` 的 CA 托管层：独立 `NSHostingView` /
+    /// `UIHostingController` 不会自动继承外层 `.foregroundStyle(...)`。
+    @Entry var udIconForegroundColor: Color? = nil
+}
+
+private struct UDSpinningIconContent<Content: View>: View {
+    let content: Content
+    let foregroundColor: Color?
+    let font: Font?
+    let colorScheme: ColorScheme
+    let isEnabled: Bool
+    let layoutDirection: LayoutDirection
+
+    var body: some View {
+        Group {
+            if let foregroundColor {
+                content.foregroundStyle(foregroundColor)
+            } else {
+                content
+            }
+        }
+        .font(font)
+        .environment(\.colorScheme, colorScheme)
+        .environment(\.isEnabled, isEnabled)
+        .environment(\.layoutDirection, layoutDirection)
+    }
+}
+
+@MainActor
+private struct UDSpinningIconHost<Content: View> {
+    let content: Content
+    let anchor: UnitPoint
+    let spinStart: Date
+    let stopAt: Date?
+    let period: TimeInterval
+    let foregroundColor: Color?
+
+    func wrappedContent(_ env: EnvironmentValues) -> UDSpinningIconContent<Content> {
+        UDSpinningIconContent(
+            content: content,
+            foregroundColor: foregroundColor,
+            font: env.font,
+            colorScheme: env.colorScheme,
+            isEnabled: env.isEnabled,
+            layoutDirection: env.layoutDirection
+        )
+    }
+}
+
+#if canImport(AppKit)
+extension UDSpinningIconHost: NSViewRepresentable {
+    func makeNSView(context: Context) -> UDSpinningContainerView<Content> {
+        UDSpinningContainerView(rootView: wrappedContent(context.environment))
+    }
+
+    func updateNSView(_ nsView: UDSpinningContainerView<Content>, context: Context) {
+        nsView.configure(
+            rootView: wrappedContent(context.environment),
+            anchor: anchor,
+            spinStart: spinStart,
+            stopAt: stopAt,
+            period: period
+        )
+    }
+
+    static func dismantleNSView(_ nsView: UDSpinningContainerView<Content>, coordinator: ()) {
+        nsView.tearDown()
+    }
+}
+
+/// Core Animation 旋转承载视图：把 `pivotView` 原点放在旋转轴心 `(px, py)`，子 `NSHostingView`
+/// 反向偏移 `(-px, -py)`，让 AppKit 固定为 `(0, 0)` 的 `layer.anchorPoint` 正好落在轴心上。
+final class UDSpinningContainerView<Content: View>: NSView {
+    static var animationKey: String { "udesignkit.spin" }
+
+    let pivotView = NSView(frame: .zero)
+    private let hosting: NSHostingView<UDSpinningIconContent<Content>>
+    private var anchor: UnitPoint = .center
+    private var period: TimeInterval = 1
+    private var spinStart: Date?
+    private var stopAt: Date?
+    private var lastSyncedSize: CGSize = .zero
+    private var lastSyncedAnchor: UnitPoint?
+
+    fileprivate init(rootView: UDSpinningIconContent<Content>) {
+        self.hosting = NSHostingView(rootView: rootView)
+        super.init(frame: .zero)
+        wantsLayer = true
+        clipsToBounds = false
+        layer?.masksToBounds = false
+
+        pivotView.wantsLayer = true
+        pivotView.clipsToBounds = false
+        pivotView.layer?.masksToBounds = false
+
+        hosting.wantsLayer = true
+        hosting.clipsToBounds = false
+        hosting.layer?.masksToBounds = false
+        hosting.layer?.backgroundColor = nil
+
+        pivotView.addSubview(hosting)
+        addSubview(pivotView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("UDSpinningContainerView 不从 nib 加载") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        syncPivotGeometry()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // 重新入树时 CA 可能把脱离 layer tree 的动画摘掉，补挂一次。
+        if window != nil, spinStart != nil, pivotView.layer?.animation(forKey: Self.animationKey) == nil {
+            applyAnimation()
+        }
+    }
+
+    fileprivate func configure(
+        rootView: UDSpinningIconContent<Content>,
+        anchor: UnitPoint,
+        spinStart: Date,
+        stopAt: Date?,
+        period: TimeInterval
+    ) {
+        hosting.rootView = rootView
+        let anchorChanged = self.anchor != anchor
+        let timingChanged = self.spinStart != spinStart || self.stopAt != stopAt || self.period != period
+        self.anchor = anchor
+        self.period = period
+        if anchorChanged {
+            syncPivotGeometry()
+        }
+        if timingChanged {
+            self.spinStart = spinStart
+            self.stopAt = stopAt
+            applyAnimation()
+        }
+    }
+
+    func tearDown() {
+        pivotView.layer?.removeAnimation(forKey: Self.animationKey)
+        spinStart = nil
+        stopAt = nil
+    }
+
+    private func syncPivotGeometry() {
+        let size = bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+        guard size != lastSyncedSize || anchor != lastSyncedAnchor else { return }
+        lastSyncedSize = size
+        lastSyncedAnchor = anchor
+        // AppKit 非翻转坐标系（y 向上）：SwiftUI 左上原点 anchor.y 映射到 (1 - anchor.y)。
+        let px = size.width * anchor.x
+        let py = size.height * (1 - anchor.y)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pivotView.frame = NSRect(x: px, y: py, width: size.width, height: size.height)
+        hosting.frame = NSRect(x: -px, y: -py, width: size.width, height: size.height)
+        CATransaction.commit()
+    }
+
+    private func applyAnimation() {
+        guard let layer = pivotView.layer, let spinStart else { return }
+        layer.removeAnimation(forKey: Self.animationKey)
+        let direction: Double = -1   // AppKit 非翻转坐标系：顺时针为负角度
+        let now = Date()
+        let anim = CABasicAnimation(keyPath: "transform.rotation.z")
+        anim.timingFunction = CAMediaTimingFunction(name: .linear)
+        anim.isRemovedOnCompletion = false
+
+        if let stopAt {
+            let remaining = max(stopAt.timeIntervalSince(now), 0)
+            guard remaining > 0.001 else { return }
+            let endAngle = direction * 2 * Double.pi
+            let startAngle = endAngle - direction * (remaining / period) * 2 * Double.pi
+            anim.fromValue = startAngle
+            anim.toValue = endAngle
+            anim.duration = remaining
+            anim.repeatCount = 1
+            anim.fillMode = .forwards
+        } else {
+            let elapsed = max(now.timeIntervalSince(spinStart), 0)
+            let fraction = (elapsed / period).truncatingRemainder(dividingBy: 1)
+            let startAngle = direction * fraction * 2 * Double.pi
+            anim.fromValue = startAngle
+            anim.toValue = startAngle + direction * 2 * Double.pi
+            anim.duration = period
+            anim.repeatCount = .infinity
+        }
+        layer.add(anim, forKey: Self.animationKey)
+    }
+}
+#elseif canImport(UIKit)
+extension UDSpinningIconHost: UIViewRepresentable {
+    func makeUIView(context: Context) -> UDSpinningContainerView<Content> {
+        UDSpinningContainerView(rootView: wrappedContent(context.environment))
+    }
+
+    func updateUIView(_ uiView: UDSpinningContainerView<Content>, context: Context) {
+        uiView.configure(
+            rootView: wrappedContent(context.environment),
+            anchor: anchor,
+            spinStart: spinStart,
+            stopAt: stopAt,
+            period: period
+        )
+    }
+
+    static func dismantleUIView(_ uiView: UDSpinningContainerView<Content>, coordinator: ()) {
+        uiView.tearDown()
+    }
+}
+
+final class UDSpinningContainerView<Content: View>: UIView {
+    static var animationKey: String { "udesignkit.spin" }
+
+    let pivotView = UIView(frame: .zero)
+    private let hostingController: UIHostingController<UDSpinningIconContent<Content>>
+    private var anchor: UnitPoint = .center
+    private var period: TimeInterval = 1
+    private var spinStart: Date?
+    private var stopAt: Date?
+    private var lastSyncedSize: CGSize = .zero
+    private var lastSyncedAnchor: UnitPoint?
+
+    fileprivate init(rootView: UDSpinningIconContent<Content>) {
+        self.hostingController = UIHostingController(rootView: rootView)
+        self.hostingController.safeAreaRegions = []
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        clipsToBounds = false
+
+        pivotView.isUserInteractionEnabled = false
+        pivotView.backgroundColor = .clear
+        pivotView.clipsToBounds = false
+
+        hostingController.view.isUserInteractionEnabled = false
+        hostingController.view.backgroundColor = .clear
+        hostingController.view.clipsToBounds = false
+
+        pivotView.addSubview(hostingController.view)
+        addSubview(pivotView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("UDSpinningContainerView 不从 nib 加载") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        syncPivotGeometry()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, spinStart != nil, pivotView.layer.animation(forKey: Self.animationKey) == nil {
+            applyAnimation()
+        }
+    }
+
+    fileprivate func configure(
+        rootView: UDSpinningIconContent<Content>,
+        anchor: UnitPoint,
+        spinStart: Date,
+        stopAt: Date?,
+        period: TimeInterval
+    ) {
+        hostingController.rootView = rootView
+        let anchorChanged = self.anchor != anchor
+        let timingChanged = self.spinStart != spinStart || self.stopAt != stopAt || self.period != period
+        self.anchor = anchor
+        self.period = period
+        if anchorChanged {
+            syncPivotGeometry()
+        }
+        if timingChanged {
+            self.spinStart = spinStart
+            self.stopAt = stopAt
+            applyAnimation()
+        }
+    }
+
+    func tearDown() {
+        pivotView.layer.removeAnimation(forKey: Self.animationKey)
+        spinStart = nil
+        stopAt = nil
+    }
+
+    private func syncPivotGeometry() {
+        let size = bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+        guard size != lastSyncedSize || anchor != lastSyncedAnchor else { return }
+        lastSyncedSize = size
+        lastSyncedAnchor = anchor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pivotView.layer.anchorPoint = CGPoint(x: anchor.x, y: anchor.y)
+        pivotView.layer.bounds = CGRect(origin: .zero, size: size)
+        pivotView.layer.position = CGPoint(x: size.width * anchor.x, y: size.height * anchor.y)
+        hostingController.view.frame = CGRect(origin: .zero, size: size)
+        CATransaction.commit()
+    }
+
+    private func applyAnimation() {
+        guard let spinStart else { return }
+        pivotView.layer.removeAnimation(forKey: Self.animationKey)
+        let direction: Double = 1    // UIKit 翻转坐标系：顺时针为正角度
+        let now = Date()
+        let anim = CABasicAnimation(keyPath: "transform.rotation.z")
+        anim.timingFunction = CAMediaTimingFunction(name: .linear)
+        anim.isRemovedOnCompletion = false
+
+        if let stopAt {
+            let remaining = max(stopAt.timeIntervalSince(now), 0)
+            guard remaining > 0.001 else { return }
+            let endAngle = direction * 2 * Double.pi
+            let startAngle = endAngle - direction * (remaining / period) * 2 * Double.pi
+            anim.fromValue = startAngle
+            anim.toValue = endAngle
+            anim.duration = remaining
+            anim.repeatCount = 1
+            anim.fillMode = .forwards
+        } else {
+            let elapsed = max(now.timeIntervalSince(spinStart), 0)
+            let fraction = (elapsed / period).truncatingRemainder(dividingBy: 1)
+            let startAngle = direction * fraction * 2 * Double.pi
+            anim.fromValue = startAngle
+            anim.toValue = startAngle + direction * 2 * Double.pi
+            anim.duration = period
+            anim.repeatCount = .infinity
+        }
+        pivotView.layer.add(anim, forKey: Self.animationKey)
+    }
+}
+#endif
+
 private struct UDIconButtonStyle: ButtonStyle {
     let size: CGFloat
     let style: UDIconButton.Style
@@ -374,6 +734,7 @@ private struct UDIconButtonStyle: ButtonStyle {
         return configuration.label
             .font(.system(size: size <= 20 ? 10 : 12))
             .foregroundStyle(c.text)
+            .environment(\.udIconForegroundColor, c.text)
             .frame(width: size, height: size)
             .background {
                 RoundedRectangle(cornerRadius: radius, style: .continuous).fill(c.bg)

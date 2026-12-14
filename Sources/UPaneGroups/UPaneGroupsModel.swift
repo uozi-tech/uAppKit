@@ -131,6 +131,98 @@ public struct UPaneGroupsPolicy: Sendable, Equatable {
     }
 }
 
+// MARK: - 拓扑与细粒度观察盒（内部）
+
+/// 叶子组贴着区域外缘的哪些边。纯拓扑属性 —— 拖分隔条改 `fraction` 或改窗口大小都不会变。
+struct UPaneOuterEdges: Equatable, Sendable {
+    var top: Bool
+    var leading: Bool
+    var bottom: Bool
+    var trailing: Bool
+
+    static let all = UPaneOuterEdges(top: true, leading: true, bottom: true, trailing: true)
+}
+
+/// 分隔条的拓扑身份与方向（不含 `fraction`）。
+struct UPaneSplitterTopology: Identifiable, Equatable, Sendable {
+    let splitID: UUID
+    let direction: SplitDirection
+    var id: UUID { splitID }
+}
+
+/// 布局树的纯拓扑快照：只含叶子顺序、外缘归属、分隔条身份与方向，**不含任何 `fraction`**。
+///
+/// 拖动分隔条时只改 `root` 里的比例、不动 `layoutTopology`：`UPaneGroupArea.body` 与各组外壳只读
+/// `layoutTopology`，于是 120Hz 拖动期间整棵视图树零 body 重求，只有 `UPaneTreeLayout` 重摆帧。
+struct UPaneLayoutTopology: Equatable, Sendable {
+    var paneIDs: [UUID]
+    var outerEdgesByPaneID: [UUID: UPaneOuterEdges]
+    var splitters: [UPaneSplitterTopology]
+
+    init(root: LayoutNode) {
+        var panes: [UUID] = []
+        var edges: [UUID: UPaneOuterEdges] = [:]
+        var splits: [UPaneSplitterTopology] = []
+
+        func walk(_ node: LayoutNode, outer: UPaneOuterEdges) {
+            switch node {
+            case .leaf(let paneID):
+                panes.append(paneID)
+                edges[paneID] = outer
+            case .split(let s):
+                switch s.direction {
+                case .horizontal:
+                    var firstOuter = outer
+                    firstOuter.trailing = false
+                    var secondOuter = outer
+                    secondOuter.leading = false
+                    walk(s.first, outer: firstOuter)
+                    splits.append(UPaneSplitterTopology(splitID: s.id, direction: s.direction))
+                    walk(s.second, outer: secondOuter)
+                case .vertical:
+                    var firstOuter = outer
+                    firstOuter.bottom = false
+                    var secondOuter = outer
+                    secondOuter.top = false
+                    walk(s.first, outer: firstOuter)
+                    splits.append(UPaneSplitterTopology(splitID: s.id, direction: s.direction))
+                    walk(s.second, outer: secondOuter)
+                }
+            }
+        }
+
+        walk(root, outer: .all)
+        self.paneIDs = panes
+        self.outerEdgesByPaneID = edges
+        self.splitters = splits
+    }
+}
+
+/// 单个分屏节点比例的细粒度观察盒：只给该条分隔条的辅助功能滑杆读取，避免拖一根分隔条失效其余分隔条。
+@MainActor
+@Observable
+final class UPaneSplitFractionBox {
+    var fraction: Double
+
+    init(fraction: Double) {
+        self.fraction = fraction
+    }
+}
+
+/// 单个组的细粒度观察盒：各组外壳 / 焦点框 / 活动门只观察自己这一格。
+/// 改某组标签不影响其他组外壳；切活动组只翻新旧两个组的 `isActiveGroup`。
+@MainActor
+@Observable
+final class UPaneGroupBox<Payload> {
+    var group: UPaneGroup<Payload>?
+    var isActiveGroup: Bool
+
+    init(group: UPaneGroup<Payload>?, isActiveGroup: Bool) {
+        self.group = group
+        self.isActiveGroup = isActiveGroup
+    }
+}
+
 // MARK: - 模型
 
 /// 一个区域的组树：`LayoutNode` 的叶子是组，组里是一排标签 + 一个前台标签，
@@ -142,11 +234,21 @@ public struct UPaneGroupsPolicy: Sendable, Equatable {
 public final class UPaneGroupsModel<Payload> {
     /// 布局树：叶子 = 组 id。树是值类型，所有操作返回新树。
     public private(set) var root: LayoutNode
+    /// 纯拓扑（不含 `fraction`）：供视图层构建稳定层级，避免拖分隔条触发整树 body 重求。
+    internal private(set) var layoutTopology: UPaneLayoutTopology
     /// 组 id → 组。
     public private(set) var groups: [UUID: UPaneGroup<Payload>]
     /// 新标签开进哪一组、命令打向哪一组。存的 id 失效时回落到树的第一个叶子。
-    public var activeGroupID: UUID?
+    public var activeGroupID: UUID? {
+        didSet { syncActiveGroupBoxes() }
+    }
     public var policy: UPaneGroupsPolicy
+
+    /// 按组隔离的细粒度观察盒。`@ObservationIgnored`：查找盒子本身不建依赖，读盒子内部字段才建依赖。
+    @ObservationIgnored private var groupBoxes: [UUID: UPaneGroupBox<Payload>] = [:]
+    /// 按分屏节点隔离的比例观察盒与无观察镜像（拖动起点直接读，零观察开销）。
+    @ObservationIgnored private var splitFractionBoxes: [UUID: UPaneSplitFractionBox] = [:]
+    @ObservationIgnored private var currentFractions: [UUID: Double] = [:]
 
     // MARK: 钩子（都可选；默认 nil = 不做）
 
@@ -176,17 +278,20 @@ public final class UPaneGroupsModel<Payload> {
 
     public init(policy: UPaneGroupsPolicy = .init()) {
         let group = UPaneGroup<Payload>()
+        let initialRoot = LayoutNode.leaf(paneID: group.id)
         self.groups = [group.id: group]
-        self.root = .leaf(paneID: group.id)
+        self.root = initialRoot
+        self.layoutTopology = UPaneLayoutTopology(root: initialRoot)
         self.activeGroupID = group.id
         self.policy = policy
+        self.groupBoxes = [group.id: UPaneGroupBox(group: group, isActiveGroup: true)]
     }
 
     // MARK: 查询
 
-    public var groupCount: Int { root.leafCount }
+    public var groupCount: Int { layoutTopology.paneIDs.count }
     /// 树里所有组的 id，深度优先。
-    public var groupIDs: [UUID] { root.leafIDs }
+    public var groupIDs: [UUID] { layoutTopology.paneIDs }
 
     /// 真正生效的活动组 id：`activeGroupID` 指向一个还在的组时就是它，否则（nil，或 app 写进来
     /// 一个已经不存在的 id）回落到树的第一个叶子。
@@ -196,16 +301,16 @@ public final class UPaneGroupsModel<Payload> {
     /// `.active` 标签、没有焦点框，`.activeGroupOnly` 保活下一个面板都不挂。
     public var resolvedActiveGroupID: UUID? {
         if let id = activeGroupID, groups[id] != nil { return id }
-        return root.firstLeafID
+        return layoutTopology.paneIDs.first
     }
 
     public var activeGroup: UPaneGroup<Payload>? {
         resolvedActiveGroupID.flatMap { groups[$0] }
     }
     public var activeTab: UPaneTab<Payload>? { activeGroup?.activeTab }
-    public var allTabs: [UPaneTab<Payload>] { root.leafIDs.flatMap { groups[$0]?.tabs ?? [] } }
+    public var allTabs: [UPaneTab<Payload>] { layoutTopology.paneIDs.flatMap { groups[$0]?.tabs ?? [] } }
     /// 整个区域一个标签都没有（可能仍有一个或多个空组）。
-    public var isEmpty: Bool { root.leafIDs.allSatisfy { groups[$0]?.tabs.isEmpty ?? true } }
+    public var isEmpty: Bool { layoutTopology.paneIDs.allSatisfy { groups[$0]?.tabs.isEmpty ?? true } }
 
     /// 标签在整个区域里的活动态。VSCode 语义：每个组各有自己的前台标签，但
     /// 同时只有一个是「当前」的 —— 活动组的那一个；别的组的前台标签退到
@@ -217,7 +322,7 @@ public final class UPaneGroupsModel<Payload> {
 
     /// 标签在树中的位置（组 id + 组内下标）。
     public func locateTab(_ tabID: UUID) -> (groupID: UUID, index: Int)? {
-        for gid in root.leafIDs {
+        for gid in layoutTopology.paneIDs {
             if let idx = groups[gid]?.tabs.firstIndex(where: { $0.id == tabID }) {
                 return (gid, idx)
             }
@@ -228,6 +333,27 @@ public final class UPaneGroupsModel<Payload> {
     public func tab(_ tabID: UUID) -> UPaneTab<Payload>? {
         guard let at = locateTab(tabID) else { return nil }
         return groups[at.groupID]?.tabs[at.index]
+    }
+
+    /// 返回指定组的细粒度观察盒（零整树观察依赖）。
+    func groupBox(for groupID: UUID) -> UPaneGroupBox<Payload> {
+        if let existing = groupBoxes[groupID] { return existing }
+        let box = UPaneGroupBox(group: _groups[groupID], isActiveGroup: resolvedActiveGroupIDUnobserved() == groupID)
+        groupBoxes[groupID] = box
+        return box
+    }
+
+    /// 无观察读取某分屏节点当前比例（供 AppKit 分隔条在 `mouseDown` 时取起点）。
+    func currentFraction(for splitID: UUID) -> Double {
+        currentFractions[splitID] ?? 0.5
+    }
+
+    /// 返回指定分屏节点的比例观察盒（零整树观察依赖）。
+    func fractionBox(for splitID: UUID) -> UPaneSplitFractionBox {
+        if let existing = splitFractionBoxes[splitID] { return existing }
+        let box = UPaneSplitFractionBox(fraction: currentFractions[splitID] ?? 0.5)
+        splitFractionBoxes[splitID] = box
+        return box
     }
 
     // MARK: 开 / 切 / 关
@@ -251,7 +377,7 @@ public final class UPaneGroupsModel<Payload> {
         guard var group = groups[gid] else {
             // 树的每个叶子都该有组；真缺了就地补上，别让调用方拿不到 id。
             let tab = make()
-            groups[gid] = UPaneGroup<Payload>(id: gid, tabs: [tab], activeIndex: 0)
+            setGroup(UPaneGroup<Payload>(id: gid, tabs: [tab], activeIndex: 0), for: gid)
             activeGroupID = gid
             return tab.id
         }
@@ -260,7 +386,7 @@ public final class UPaneGroupsModel<Payload> {
             group.activeIndex = hit
             // 已是预览标签、这次是「正式打开」→ 顺手转正。
             if !asTransient, group.tabs[hit].isTransient { group.tabs[hit].isTransient = false }
-            groups[gid] = group
+            setGroup(group, for: gid)
             activeGroupID = gid
             return group.tabs[hit].id
         }
@@ -274,25 +400,30 @@ public final class UPaneGroupsModel<Payload> {
             group.tabs.append(tab)
             group.activeIndex = group.tabs.count - 1
         }
-        groups[gid] = group
+        setGroup(group, for: gid)
         activeGroupID = gid
         return tab.id
     }
 
     public func activateTab(groupID: UUID, index: Int) {
-        guard let group = groups[groupID], group.tabs.indices.contains(index) else { return }
+        guard var group = groups[groupID], group.tabs.indices.contains(index) else { return }
         // 跳过 no-op 写：每次 @Observable 变更都可能同步 flush 一次窗口布局
         // （ObservationCenter.invalidate → flushTransactions），一次点击冗余重写
         // 两三个属性就付两三次布局。
-        if group.activeIndex != index { groups[groupID]?.activeIndex = index }
+        if group.activeIndex != index {
+            group.activeIndex = index
+            setGroup(group, for: groupID)
+        }
         if activeGroupID != groupID { activeGroupID = groupID }
     }
 
     /// 预览标签转正（双击 / 编辑 / 保存）。
     public func promoteTransient(_ tabID: UUID) {
         guard let at = locateTab(tabID),
-              groups[at.groupID]?.tabs[at.index].isTransient == true else { return }
-        groups[at.groupID]?.tabs[at.index].isTransient = false
+              var group = groups[at.groupID],
+              group.tabs[at.index].isTransient else { return }
+        group.tabs[at.index].isTransient = false
+        setGroup(group, for: at.groupID)
     }
 
     /// 关一个标签。组丢掉最后一个标签后从分屏树里塌缩（除非它是唯一的组 ——
@@ -305,7 +436,7 @@ public final class UPaneGroupsModel<Payload> {
         let closed = group.tabs.remove(at: index)
         group.activeIndex = Self.adjustedActiveIndex(group.activeIndex, removedAt: index,
                                                      newCount: group.tabs.count)
-        groups[groupID] = group
+        setGroup(group, for: groupID)
 
         collapseIfEmpty(groupID)
         onTabRemoved?(closed, allTabs)
@@ -339,7 +470,7 @@ public final class UPaneGroupsModel<Payload> {
     public func closeTabs(where predicate: (UPaneTab<Payload>) -> Bool) {
         while true {
             var hit: (groupID: UUID, index: Int)?
-            for gid in root.leafIDs {
+            for gid in layoutTopology.paneIDs {
                 guard let group = groups[gid] else { continue }
                 if let idx = group.tabs.firstIndex(where: predicate) {
                     hit = (gid, idx)
@@ -364,10 +495,10 @@ public final class UPaneGroupsModel<Payload> {
             group.tabs = [seed]
             group.activeIndex = 0
         }
-        groups[group.id] = group
-        root = root.splitting(paneID: groupID, direction: direction,
-                              newPaneID: group.id, splitID: UUID(),
-                              newLeafFirst: newLeafFirst)
+        setGroup(group, for: group.id)
+        setStructuralRoot(root.splitting(paneID: groupID, direction: direction,
+                                         newPaneID: group.id, splitID: UUID(),
+                                         newLeafFirst: newLeafFirst))
         activeGroupID = group.id
     }
 
@@ -377,7 +508,18 @@ public final class UPaneGroupsModel<Payload> {
     }
 
     public func setFraction(_ fraction: Double, splitID: UUID) {
-        root = root.settingFraction(fraction, splitID: splitID)
+        if let existing = currentFractions[splitID], existing == fraction {
+            return
+        }
+        let updated = root.settingFraction(fraction, splitID: splitID)
+        guard updated != root else { return }
+        root = updated
+        currentFractions[splitID] = fraction
+        if let box = splitFractionBoxes[splitID] {
+            if box.fraction != fraction { box.fraction = fraction }
+        } else {
+            splitFractionBoxes[splitID] = UPaneSplitFractionBox(fraction: fraction)
+        }
     }
 
     // MARK: 拖拽
@@ -398,7 +540,7 @@ public final class UPaneGroupsModel<Payload> {
             guard let tab = removeForMove(tabID, from: src), var target = groups[targetID] else { return }
             target.tabs.append(tab)
             target.activeIndex = target.tabs.count - 1
-            groups[targetID] = target
+            setGroup(target, for: targetID)
             activeGroupID = targetID
         } else {
             let direction: SplitDirection
@@ -419,10 +561,10 @@ public final class UPaneGroupsModel<Payload> {
                 guard let tab = removeForMove(tabID, from: src) else { return }
                 group.tabs = [tab]
             }
-            groups[group.id] = group
-            root = root.splitting(paneID: targetID, direction: direction,
-                                  newPaneID: group.id, splitID: UUID(),
-                                  newLeafFirst: newLeafFirst)
+            setGroup(group, for: group.id)
+            setStructuralRoot(root.splitting(paneID: targetID, direction: direction,
+                                             newPaneID: group.id, splitID: UUID(),
+                                             newLeafFirst: newLeafFirst))
             activeGroupID = group.id
         }
     }
@@ -439,7 +581,7 @@ public final class UPaneGroupsModel<Payload> {
         let tab = group.tabs.remove(at: src.index)
         group.tabs.append(tab)
         group.activeIndex = group.tabs.count - 1
-        groups[targetID] = group
+        setGroup(group, for: targetID)
         activeGroupID = targetID
     }
 
@@ -463,8 +605,11 @@ public final class UPaneGroupsModel<Payload> {
         if src.groupID == dst.groupID, src.index < dst.index { insertAt -= 1 }
 
         removeAdjustingActive(at: src)
-        groups[dst.groupID]?.tabs.insert(tab, at: insertAt)
-        groups[dst.groupID]?.activeIndex = insertAt
+        if var dstGroup = groups[dst.groupID] {
+            dstGroup.tabs.insert(tab, at: insertAt)
+            dstGroup.activeIndex = insertAt
+            setGroup(dstGroup, for: dst.groupID)
+        }
         activeGroupID = dst.groupID
         if src.groupID != dst.groupID { collapseIfEmpty(src.groupID) }
     }
@@ -491,17 +636,17 @@ public final class UPaneGroupsModel<Payload> {
             guard var target = groups[targetID] else { return }
             target.tabs.append(tab)
             target.activeIndex = target.tabs.count - 1
-            groups[targetID] = target
+            setGroup(target, for: targetID)
             activeGroupID = targetID
             return
         }
         let (direction, newLeafFirst) = Self.split(for: zone)
         var group = UPaneGroup<Payload>()
         group.tabs = [tab]
-        groups[group.id] = group
-        root = root.splitting(paneID: targetID, direction: direction,
-                              newPaneID: group.id, splitID: UUID(),
-                              newLeafFirst: newLeafFirst)
+        setGroup(group, for: group.id)
+        setStructuralRoot(root.splitting(paneID: targetID, direction: direction,
+                                         newPaneID: group.id, splitID: UUID(),
+                                         newLeafFirst: newLeafFirst))
         activeGroupID = group.id
     }
 
@@ -521,9 +666,10 @@ public final class UPaneGroupsModel<Payload> {
     /// 不走 `onTabRemoved` —— 重置是换作用域，不是逐个关标签。
     public func reset() {
         let group = UPaneGroup<Payload>()
-        groups = [group.id: group]
-        root = .leaf(paneID: group.id)
+        replaceAllGroups([group.id: group])
+        setStructuralRoot(.leaf(paneID: group.id))
         activeGroupID = group.id
+        syncActiveGroupBoxes()
     }
 
     // MARK: 内部
@@ -531,11 +677,11 @@ public final class UPaneGroupsModel<Payload> {
     private func resolveGroupID(_ requested: UUID?) -> UUID {
         if let requested, groups[requested] != nil { return requested }
         if let id = activeGroupID, groups[id] != nil { return id }
-        if let first = root.firstLeafID { return first }
+        if let first = layoutTopology.paneIDs.first { return first }
         // 树永远有叶子；真到这一步就重建一个，别崩。
         let group = UPaneGroup<Payload>()
-        groups[group.id] = group
-        root = .leaf(paneID: group.id)
+        setGroup(group, for: group.id)
+        setStructuralRoot(.leaf(paneID: group.id))
         activeGroupID = group.id
         return group.id
     }
@@ -565,7 +711,7 @@ public final class UPaneGroupsModel<Payload> {
         group.tabs.remove(at: src.index)
         group.activeIndex = Self.adjustedActiveIndex(group.activeIndex, removedAt: src.index,
                                                      newCount: group.tabs.count)
-        groups[src.groupID] = group
+        setGroup(group, for: src.groupID)
     }
 
     /// 空组塌缩：兄弟子树上提；最后一个组保留（空态占位）。
@@ -573,14 +719,96 @@ public final class UPaneGroupsModel<Payload> {
         guard force || policy.collapsesEmptyGroups else { return fixActiveGroup() }
         guard groups[groupID]?.tabs.isEmpty == true, !root.isSingleLeaf,
               let newRoot = root.removingLeaf(paneID: groupID) else { return fixActiveGroup() }
-        root = newRoot
-        groups.removeValue(forKey: groupID)
+        setStructuralRoot(newRoot)
+        removeGroup(groupID)
         fixActiveGroup()
     }
 
     private func fixActiveGroup() {
         if activeGroupID == nil || groups[activeGroupID!] == nil {
-            activeGroupID = root.firstLeafID
+            activeGroupID = layoutTopology.paneIDs.first
+        } else {
+            syncActiveGroupBoxes()
+        }
+    }
+
+    private func setStructuralRoot(_ newRoot: LayoutNode) {
+        root = newRoot
+        let nextTopology = UPaneLayoutTopology(root: newRoot)
+        if layoutTopology != nextTopology {
+            layoutTopology = nextTopology
+        }
+        syncSplitFractions(from: newRoot)
+    }
+
+    private func syncSplitFractions(from node: LayoutNode) {
+        var live: [UUID: Double] = [:]
+        func collect(_ n: LayoutNode) {
+            if case .split(let s) = n {
+                live[s.id] = s.fraction
+                collect(s.first)
+                collect(s.second)
+            }
+        }
+        collect(node)
+        currentFractions = live
+        for (id, fraction) in live {
+            if let box = splitFractionBoxes[id] {
+                if box.fraction != fraction { box.fraction = fraction }
+            } else {
+                splitFractionBoxes[id] = UPaneSplitFractionBox(fraction: fraction)
+            }
+        }
+        if splitFractionBoxes.count != live.count {
+            splitFractionBoxes = splitFractionBoxes.filter { live[$0.key] != nil }
+        }
+    }
+
+    private func setGroup(_ group: UPaneGroup<Payload>, for groupID: UUID) {
+        groups[groupID] = group
+        if let box = groupBoxes[groupID] {
+            box.group = group
+        } else {
+            groupBoxes[groupID] = UPaneGroupBox(
+                group: group,
+                isActiveGroup: resolvedActiveGroupIDUnobserved() == groupID)
+        }
+    }
+
+    private func removeGroup(_ groupID: UUID) {
+        groups.removeValue(forKey: groupID)
+        groupBoxes.removeValue(forKey: groupID)
+    }
+
+    private func replaceAllGroups(_ newGroups: [UUID: UPaneGroup<Payload>]) {
+        groups = newGroups
+        var rebuilt: [UUID: UPaneGroupBox<Payload>] = [:]
+        rebuilt.reserveCapacity(newGroups.count)
+        let resolved = resolvedActiveGroupIDUnobserved()
+        for (id, group) in newGroups {
+            if let existing = groupBoxes[id] {
+                existing.group = group
+                existing.isActiveGroup = (id == resolved)
+                rebuilt[id] = existing
+            } else {
+                rebuilt[id] = UPaneGroupBox(group: group, isActiveGroup: id == resolved)
+            }
+        }
+        groupBoxes = rebuilt
+    }
+
+    private func resolvedActiveGroupIDUnobserved() -> UUID? {
+        if let id = _activeGroupID, _groups[id] != nil { return id }
+        return _layoutTopology.paneIDs.first
+    }
+
+    private func syncActiveGroupBoxes() {
+        let resolved = resolvedActiveGroupIDUnobserved()
+        for (id, box) in groupBoxes {
+            let nowActive = (id == resolved)
+            if box.isActiveGroup != nowActive {
+                box.isActiveGroup = nowActive
+            }
         }
     }
 
@@ -589,8 +817,9 @@ public final class UPaneGroupsModel<Payload> {
     func replaceLayout(root newRoot: LayoutNode,
                        groups newGroups: [UUID: UPaneGroup<Payload>],
                        activeGroupID newActive: UUID?) {
-        root = newRoot
-        groups = newGroups
-        activeGroupID = newActive ?? newRoot.firstLeafID
+        replaceAllGroups(newGroups)
+        setStructuralRoot(newRoot)
+        activeGroupID = newActive ?? layoutTopology.paneIDs.first
+        syncActiveGroupBoxes()
     }
 }

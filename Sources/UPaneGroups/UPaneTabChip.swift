@@ -63,6 +63,15 @@ struct UPaneTabRow<Chip: View>: View {
 
 // MARK: - 标签条上的一枚 chip
 
+/// 单枚标签的悬停态，与 `UPaneTabChip.body` 隔离：移入 / 移出标签或关闭按钮不重新求值
+/// `descriptor()`，也不触发 `DragSourceProbe` / `PointerDownProbe` 更新。
+@MainActor
+@Observable
+final class UPaneChipHoverState {
+    var isHoveringChip = false
+    var isHoveringClose = false
+}
+
 /// 活动态 = 2px accent 顶条 + accent 图标 + 正文强度标题，**不填灰底**；非选中项
 /// 保留 hover 反馈；右侧 1px 分隔线。
 ///
@@ -92,27 +101,17 @@ struct UPaneTabChip<TabMenu: View>: View {
     /// 拖拽会话结束（松手）时调用：屏幕坐标与目标接受的操作；没有任何落点接住时操作为空。
     var onDragEnded: ((_ screenPoint: NSPoint, _ operation: NSDragOperation) -> Void)? = nil
 
-    @State private var hovering = false
-    @State private var hoveringClose = false
+    @State private var hoverState = UPaneChipHoverState()
+
+    /// 测试用：注入外部持有的悬停态盒子，验证悬停切换不触发 `UPaneTabChip.body` 与 `descriptor()` 重求。
+    func withHoverState(_ state: UPaneChipHoverState) -> Self {
+        var copy = self
+        copy._hoverState = State(initialValue: state)
+        return copy
+    }
 
     /// 前台标签（含非焦点组的那一个）不吃 hover 反馈，也不再画灰底。
     private var isFront: Bool { activity != .inactive }
-
-    private func iconColor(_ d: UPaneTabDescriptor) -> Color {
-        switch activity {
-        case .active:         return d.accentColor ?? UD.accent
-        case .frontUnfocused: return UD.text2
-        case .inactive:       return UD.text3
-        }
-    }
-
-    private var titleColor: Color {
-        switch activity {
-        case .active:         return UD.text
-        case .frontUnfocused: return UD.text2
-        case .inactive:       return UD.text3
-        }
-    }
 
     /// `customTitle` **覆盖** descriptor 派生出的标题（uTable 的已保存
     /// 查询用保存的名字而不是「查询 N」；uTerm 终端标签用服务器名）。
@@ -120,59 +119,83 @@ struct UPaneTabChip<TabMenu: View>: View {
 
     var body: some View {
         let d = descriptor()
-        pressTarget(chip(d))
-            .contentShape(Rectangle())
-            // **按下即激活**，对齐原生标签栏 / 浏览器标签（`.onTapGesture` 的抬起
-            // 触发读起来像输入延迟）。走事件旁观而不是 SwiftUI 手势：任何在按下瞬间就
-            // 响应的手势（即使 simultaneous 的 `DragGesture(minimumDistance: 0)`
-            // 或 `onLongPressGesture(0.01s)`）都会抢占鼠标事件流，同一视图上的
-            // SwiftUI 拖放跟着失灵。（探针实测：`.onDrag` 被 DragGesture 稳定阻断，
-            // LongPress 时序竞态偶发阻断。）
-            .onPointerDown {
-                if !hoveringClose { onActivate() }
+        let resolvedTitle = title(d)
+        pressTarget(
+            UPaneTabChipVisual(
+                descriptor: d,
+                title: resolvedTitle,
+                isTransient: isTransient,
+                activity: activity,
+                stripHeight: stripHeight,
+                style: style,
+                hoverState: hoverState,
+                onClose: onClose
+            )
+        )
+        .contentShape(Rectangle())
+        // **按下即激活**，对齐原生标签栏 / 浏览器标签（`.onTapGesture` 的抬起
+        // 触发读起来像输入延迟）。走事件旁观而不是 SwiftUI 手势：任何在按下瞬间就
+        // 响应的手势（即使 simultaneous 的 `DragGesture(minimumDistance: 0)`
+        // 或 `onLongPressGesture(0.01s)`）都会抢占鼠标事件流，同一视图上的
+        // SwiftUI 拖放跟着失灵。（探针实测：`.onDrag` 被 DragGesture 稳定阻断，
+        // LongPress 时序竞态偶发阻断。）
+        .onPointerDown {
+            if !hoverState.isHoveringClose { onActivate() }
+        }
+        // 前台标签（classic 与 card 两种风格）在视觉上均不吃 chip 级 hover，
+        // 跳过写入避免移入前台标签时发生任何重求。
+        .onHover { inside in
+            let next = inside && !isFront
+            if hoverState.isHoveringChip != next {
+                hoverState.isHoveringChip = next
             }
-            .onHover { hovering = $0 }
-            // 不用 SwiftUI 的 `.onDrag`：它没有位移死区，点击时手一抖就起拖、预览闪出来。
-            // 拖拽状态由会话结束回调清，不轮询鼠标按键：落下、取消、拖出窗口、拖进别的 app、拖到别的窗口
-            // 被那边接走（跨模型移交时这枚 chip 当场被拆掉）都会回调一次（拖拽源会撑到回调到达）。
-            // 先清状态再交给 app：app 在回调里拖出新窗口时，新窗口不该看到一个还在「拖拽中」的共享状态。
-            .dragSource(canBegin: { !hoveringClose }, item: {
-                dragState.beginSession(tabID: tabID, groupID: groupID)
-                return UPaneTabDragPayload.pasteboardItem(tabID: tabID, type: dragType)
-            }, onEnded: { [dragState, onDragEnded] point, operation in
-                dragState.end()
-                onDragEnded?(point, operation)
-            }) {
-                UPaneTabDragPreviewChip(title: title(d), icon: d.icon)
+        }
+        .onChange(of: isFront) { _, front in
+            if front && hoverState.isHoveringChip {
+                hoverState.isHoveringChip = false
             }
-            .appKitDrop(of: [dragType], delegate: UPaneTabReorderDropDelegate(
-                targetTabID: tabID,
-                groupID: groupID,
-                dragState: dragState,
-                dragType: dragType,
-                tabs: tabs,
-                onReorder: onReorder,
-                onCommit: onCommit))
-            // 拖动排序按光标在左半还是右半判落位，要知道自己多宽。
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
-                dragState.chipWidths[tabID] = width
-            }
-            .onDisappear { dragState.chipWidths[tabID] = nil }
-            .modifier(OptionalContextMenu(isEnabled: TabMenu.self != EmptyView.self,
-                                          menu: { tabMenu() }))
-            .help(d.help ?? title(d))
-            // 对 VoiceOver 是**一个**标签：按下（AX 默认动作）= 切到它，前台标签带「已选中」，
-            // × 收成一个具名动作。激活本来只走 NSEvent 旁观（`onPointerDown`），辅助功能的
-            // 按下不产生鼠标事件，不补这一层的话 VoiceOver 根本切不了标签、也听不出哪个是当前的。
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(title(d))
-            // 没给 help 时 tooltip 用的是标题，和名字同一句：AXHelp 清空，免得 VoiceOver 念两遍。
-            .accessibilityHint(Text(verbatim: d.help.flatMap { $0 == title(d) ? nil : $0 } ?? ""))
-            .accessibilityAddTraits(isFront ? [.isButton, .isSelected] : [.isButton])
-            .accessibilityAction { onActivate() }
-            .accessibilityAction(named: Text("关闭", bundle: ModuleBundle.bundle, comment: "关闭标签页")) {
-                onClose()
-            }
+        }
+        // 不用 SwiftUI 的 `.onDrag`：它没有位移死区，点击时手一抖就起拖、预览闪出来。
+        // 拖拽状态由会话结束回调清，不轮询鼠标按键：落下、取消、拖出窗口、拖进别的 app、拖到别的窗口
+        // 被那边接走（跨模型移交时这枚 chip 当场被拆掉）都会回调一次（拖拽源会撑到回调到达）。
+        // 先清状态再交给 app：app 在回调里拖出新窗口时，新窗口不该看到一个还在「拖拽中」的共享状态。
+        .dragSource(canBegin: { !hoverState.isHoveringClose }, item: {
+            dragState.beginSession(tabID: tabID, groupID: groupID)
+            return UPaneTabDragPayload.pasteboardItem(tabID: tabID, type: dragType)
+        }, onEnded: { [dragState, onDragEnded] point, operation in
+            dragState.end()
+            onDragEnded?(point, operation)
+        }) {
+            UPaneTabDragPreviewChip(title: resolvedTitle, icon: d.icon)
+        }
+        .appKitDrop(of: [dragType], delegate: UPaneTabReorderDropDelegate(
+            targetTabID: tabID,
+            groupID: groupID,
+            dragState: dragState,
+            dragType: dragType,
+            tabs: tabs,
+            onReorder: onReorder,
+            onCommit: onCommit))
+        // 拖动排序按光标在左半还是右半判落位，要知道自己多宽。
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+            dragState.chipWidths[tabID] = width
+        }
+        .onDisappear { dragState.chipWidths[tabID] = nil }
+        .modifier(OptionalContextMenu(isEnabled: TabMenu.self != EmptyView.self,
+                                      menu: { tabMenu() }))
+        .help(d.help ?? resolvedTitle)
+        // 对 VoiceOver 是**一个**标签：按下（AX 默认动作）= 切到它，前台标签带「已选中」，
+        // × 收成一个具名动作。激活本来只走 NSEvent 旁观（`onPointerDown`），辅助功能的
+        // 按下不产生鼠标事件，不补这一层的话 VoiceOver 根本切不了标签、也听不出哪个是当前的。
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(resolvedTitle)
+        // 没给 help 时 tooltip 用的是标题，和名字同一句：AXHelp 清空，免得 VoiceOver 念两遍。
+        .accessibilityHint(Text(verbatim: d.help.flatMap { $0 == resolvedTitle ? nil : $0 } ?? ""))
+        .accessibilityAddTraits(isFront ? [.isButton, .isSelected] : [.isButton])
+        .accessibilityAction { onActivate() }
+        .accessibilityAction(named: Text("关闭", bundle: ModuleBundle.bundle, comment: "关闭标签页")) {
+            onClose()
+        }
     }
 
     /// 标题栏里的标签包成一个不改样子的按钮：标题栏里的按下要有按钮接住，否则 AppKit 在派发给视图之前
@@ -189,52 +212,69 @@ struct UPaneTabChip<TabMenu: View>: View {
             content
         }
     }
+}
 
+/// 标签的纯视觉主体：只观察 `hoverState.isHoveringChip`，悬停切换不重求 `descriptor()`。
+private struct UPaneTabChipVisual: View {
+    let descriptor: UPaneTabDescriptor
+    let title: String
+    let isTransient: Bool
+    let activity: UPaneTabActivity
+    let stripHeight: CGFloat
+    let style: UPaneGroupStyle
+    let hoverState: UPaneChipHoverState
+    let onClose: () -> Void
+
+    private var isFront: Bool { activity != .inactive }
     /// 标题栏里的活动标签：和下面内容卡同色、同样的细轮廓（`UD.panel`）。
     private var activePillFill: Color { style.inTitleBar ? UD.panel : UD.panelHi }
 
-    @ViewBuilder
-    private func chip(_ d: UPaneTabDescriptor) -> some View {
+    private var iconColor: Color {
+        switch activity {
+        case .active:         return descriptor.accentColor ?? UD.accent
+        case .frontUnfocused: return UD.text2
+        case .inactive:       return UD.text3
+        }
+    }
+
+    private var titleColor: Color {
+        switch activity {
+        case .active:         return UD.text
+        case .frontUnfocused: return UD.text2
+        case .inactive:       return UD.text3
+        }
+    }
+
+    var body: some View {
         switch style.kind {
-        case .classic: classicChip(d)
-        case .card: cardChip(d)
+        case .classic: classicChip
+        case .card: cardChip
         }
     }
 
     /// `.card`：26 高胶囊。前台标签（含非焦点组的那一枚）填 `UD.panelHi`，后台标签透明、
     /// 悬停 `panelHover`；没有 accent 顶条与竖线 —— 活动组的前台标签图标走 accent、标题
     /// 正文强度，「哪一组是活动组」另可由焦点框表达（`showsActiveGroupRing`）。
-    @ViewBuilder
-    private func cardChip(_ d: UPaneTabDescriptor) -> some View {
-        HStack(spacing: 7) {
-            if let dot = d.leadingDot {
+    private var cardChip: some View {
+        let hovering = !isFront && hoverState.isHoveringChip
+        return HStack(spacing: 7) {
+            if let dot = descriptor.leadingDot {
                 Circle().fill(dot).frame(width: 6, height: 6)
             }
-            if case .none = d.icon {} else {
-                UPaneTabIconView(icon: d.icon, size: 12)
-                    .foregroundStyle(iconColor(d))
+            if case .none = descriptor.icon {} else {
+                UPaneTabIconView(icon: descriptor.icon, size: 12)
+                    .foregroundStyle(iconColor)
             }
-            Text(title(d))
+            Text(title)
                 .font(UD.mono(12))
                 .italic(isTransient)
-                .foregroundStyle(hovering && !isFront ? UD.text2 : titleColor)
+                .foregroundStyle(hovering ? UD.text2 : titleColor)
                 .lineLimit(1)
                 .fixedSize()
-            if d.isDirty {
-                Circle().fill(d.accentColor ?? UD.accent).frame(width: 6, height: 6)
+            if descriptor.isDirty {
+                Circle().fill(descriptor.accentColor ?? UD.accent).frame(width: 6, height: 6)
             }
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(hoveringClose ? UD.text
-                                     : (isFront || hovering ? UD.text3 : Color.clear))
-                    .frame(width: 18, height: 18)
-                    .background(hoveringClose ? UD.panelHover : Color.clear,
-                                in: .rect(cornerRadius: 5, style: .circular))
-            }
-            .buttonStyle(.udPlain)
-            .onHover { hoveringClose = $0 }
-            .help(String(localized: "关闭", bundle: ModuleBundle.bundle, comment: "关闭标签页"))
+            UPaneTabCloseButton(styleKind: .card, isFront: isFront, hoverState: hoverState, onClose: onClose)
         }
         .padding(.leading, 10).padding(.trailing, 4)
         .frame(height: UPaneGroupStyle.pillHeight)
@@ -248,46 +288,73 @@ struct UPaneTabChip<TabMenu: View>: View {
         }
     }
 
-    @ViewBuilder
-    private func classicChip(_ d: UPaneTabDescriptor) -> some View {
-        HStack(spacing: 7) {
-            if let dot = d.leadingDot {
+    private var classicChip: some View {
+        let hovering = !isFront && hoverState.isHoveringChip
+        return HStack(spacing: 7) {
+            if let dot = descriptor.leadingDot {
                 Circle().fill(dot).frame(width: 6, height: 6)
             }
-            if case .none = d.icon {} else {
-                UPaneTabIconView(icon: d.icon, size: 13)
-                    .foregroundStyle(iconColor(d))
+            if case .none = descriptor.icon {} else {
+                UPaneTabIconView(icon: descriptor.icon, size: 13)
+                    .foregroundStyle(iconColor)
             }
-            Text(title(d))
+            Text(title)
                 .font(UD.font(12.5))
                 .italic(isTransient)
                 .foregroundStyle(titleColor)
                 .lineLimit(1)
                 .fixedSize()
-            if d.isDirty {
-                Circle().fill(d.accentColor ?? UD.accent).frame(width: 6, height: 6)
+            if descriptor.isDirty {
+                Circle().fill(descriptor.accentColor ?? UD.accent).frame(width: 6, height: 6)
             }
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(hoveringClose ? UD.text : UD.text2)
-                    .frame(width: 22, height: 22)
-                    .background(hoveringClose ? UD.panelHover : Color.clear,
-                                in: .rect(cornerRadius: 5, style: .circular))
-            }
-            .buttonStyle(.udPlain)
-            .onHover { hoveringClose = $0 }
-            .help(String(localized: "关闭", bundle: ModuleBundle.bundle, comment: "关闭标签页"))
+            UPaneTabCloseButton(styleKind: .classic, isFront: isFront, hoverState: hoverState, onClose: onClose)
         }
         .padding(.leading, 12).padding(.trailing, 7)
         .frame(height: stripHeight)
-        .background(!isFront && hovering ? UD.panelHover : Color.clear)
+        .background(hovering ? UD.panelHover : Color.clear)
         .overlay(alignment: .top) {
             if activity == .active { Rectangle().fill(UD.accent).frame(height: 2) }
         }
         .overlay(alignment: .trailing) {
             Rectangle().fill(UD.border).frame(width: 1)
         }
+    }
+}
+
+/// 关闭按钮独立观察 `hoverState.isHoveringClose`，移入 × 只重绘这枚小按钮，不牵动标签本体。
+private struct UPaneTabCloseButton: View {
+    let styleKind: UPaneGroupStyle.Kind
+    let isFront: Bool
+    let hoverState: UPaneChipHoverState
+    let onClose: () -> Void
+
+    var body: some View {
+        let hoveringClose = hoverState.isHoveringClose
+        let size: CGFloat = styleKind == .card ? 18 : 22
+        let fg: Color = {
+            if hoveringClose { return UD.text }
+            switch styleKind {
+            case .card:
+                return (isFront || hoverState.isHoveringChip) ? UD.text3 : Color.clear
+            case .classic:
+                return UD.text2
+            }
+        }()
+        Button(action: onClose) {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(fg)
+                .frame(width: size, height: size)
+                .background(hoveringClose ? UD.panelHover : Color.clear,
+                            in: .rect(cornerRadius: 5, style: .circular))
+        }
+        .buttonStyle(.udPlain)
+        .onHover { inside in
+            if hoverState.isHoveringClose != inside {
+                hoverState.isHoveringClose = inside
+            }
+        }
+        .help(String(localized: "关闭", bundle: ModuleBundle.bundle, comment: "关闭标签页"))
     }
 }
 

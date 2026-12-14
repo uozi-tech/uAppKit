@@ -1,4 +1,9 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 
 /// Agent 消息流的**渲染窗口**（uTerm `AgentMessageWindow` 收编）。
 ///
@@ -108,12 +113,17 @@ public final class UDTailScrollCoalescer {
     }
 }
 
-/// Agent 消息流：`LazyVStack` + 渲染窗口 + 合并贴底（uTerm `AssistantView` 的做法）。
+/// Agent 消息流：`LazyVStack` + 渲染窗口 + 原生滚动容器合并贴底。
 ///
-/// 选它而不是 uTable 的非 lazy `VStack`：uTable 换 `VStack` 是因为 `scrollTo("tail")` 在懒栈上
-/// 走全量估高、叠上外层 20+ 层弹性容器后卡死；这里贴底不在每次内容变化时 `scrollTo`，
-/// 而是盯「可滚高度」并按 100ms 合并（`UDTranscriptScrollPolicy.needsRepin`），配合渲染窗口
-/// 把挂载行数封顶在 200，懒栈的估高成本有界。uTerm 有覆盖这一组合的滚动代价测试。
+/// 保持 SwiftUI 视图树承载行内容（完整保留调用方注入的任意 `@Environment` 键与 `@Observable` 对象、
+/// `.textSelection`、动态流式行高与展开态），同时把「几何观测与贴底滚动」下沉到底层
+/// `NSScrollView`（macOS）/ `UIScrollView`（iOS）：
+/// - 去掉 `ScrollViewReader` + `proxy.scrollTo(_, anchor: .bottom)`：不再在每次贴底时触发
+///   `LazyVStack` 的全量估高（`measureEstimates`），改为 O(1) 直接写 `NSClipView` 原点 / `contentOffset`；
+/// - 跟随状态放在非响应式的 `UDTranscriptScrollController` 里：用户滚动起停不再让 `UDAgentTranscript.body`
+///   重算与 diff 整份行列表；
+/// - 每行外包 `TranscriptAlignmentBarrier`，截断 `LazyVStack(alignment: .leading)` 往 Markdown 子树递归
+///   查询显式对齐参考线的重排开销。
 ///
 /// 纯展示组件：行的类型与内容全由调用方给。
 /// - `resetToken`：换会话时变（通常传首行 id），渲染窗口收回默认值。
@@ -129,10 +139,7 @@ public struct UDAgentTranscript<Row: Identifiable, RowContent: View, Footer: Vie
     @ViewBuilder let empty: () -> Empty
 
     @State private var expandedLimit: Int?
-    @State private var followsTail = true
-    @State private var tailScroll = UDTailScrollCoalescer()
-
-    private static var bottomAnchorID: String { "ud.agent.transcript.bottom" }
+    @State private var scrollController = UDTranscriptScrollController()
 
     public init(
         rows: [Row],
@@ -163,33 +170,35 @@ public struct UDAgentTranscript<Row: Identifiable, RowContent: View, Footer: Vie
     }
 
     public var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: spacing) {
-                    if rows.isEmpty {
-                        empty()
-                    } else {
-                        earlierButton
-                        ForEach(mountedRows) { item in
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: spacing) {
+                if rows.isEmpty {
+                    empty()
+                } else {
+                    earlierButton
+                    ForEach(mountedRows) { item in
+                        TranscriptAlignmentBarrier {
                             row(item)
                         }
                     }
-                    footer()
-                    // 底部留白由锚点自己承担：`scrollTo(_, anchor: .bottom)` 对齐的是锚点底边。
-                    Color.clear.frame(height: 10).id(Self.bottomAnchorID)
                 }
-                .padding(insets)
+                footer()
+                // 底部留白（10pt）：贴底滚动对齐到文档底边时与输入区保持一致呼吸感。
+                Color.clear.frame(height: 10)
             }
-            .defaultScrollAnchor(.bottom)
-            .modifier(TailFollow(followsTail: $followsTail, rowCount: rows.count,
-                                 repin: { scheduleScrollToBottom(proxy) },
-                                 onUserScroll: { tailScroll.cancel() }))
-            .onChange(of: resetToken) { _, _ in
-                expandedLimit = nil
-                followsTail = true
+            .padding(insets)
+            .background(alignment: .topLeading) {
+                UDTranscriptScrollProbe(controller: scrollController)
+                    .frame(width: 0, height: 0)
             }
-            .onDisappear { tailScroll.cancel() }
         }
+        .defaultScrollAnchor(.bottom)
+        .modifier(TranscriptTailFollowModifier(controller: scrollController))
+        .onChange(of: resetToken) { _, _ in
+            expandedLimit = nil
+            scrollController.resetForConversationChange()
+        }
+        .onDisappear { scrollController.cancelPending() }
     }
 
     @ViewBuilder
@@ -199,6 +208,7 @@ public struct UDAgentTranscript<Row: Identifiable, RowContent: View, Footer: Vie
             HStack {
                 Spacer(minLength: 0)
                 Button {
+                    scrollController.disengageForEarlierExpansion()
                     expandedLimit = UDTranscriptWindow.expanded(effectiveLimit, count: rows.count)
                 } label: {
                     HStack(spacing: 6) {
@@ -216,51 +226,639 @@ public struct UDAgentTranscript<Row: Identifiable, RowContent: View, Footer: Vie
             }
         }
     }
+}
 
-    private func scheduleScrollToBottom(_ proxy: ScrollViewProxy) {
-        guard followsTail else { return }
-        // 合并窗口（100ms）里用户可能已经开始往上滚：到点时再看一次，别把人拽回底部。
-        tailScroll.schedule {
-            guard followsTail else { return }
-            proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom)
+// MARK: - 行对齐屏障
+
+/// 原样摆放行内容，但不向外报告显式对齐参考线（同 uTerm `AlignmentBarrier`）。
+///
+/// `LazyVStack(alignment: .leading)` 问行要 `.leading` 参考线时会递归量整棵 Markdown；
+/// 行本身铺满宽度、左起对齐，不需要把内部参考线暴露给外层栈。若调用方的 `@ViewBuilder row`
+/// 返回多个兄弟视图，安全退化为垂直零间距堆叠，不丢子视图。
+private struct TranscriptAlignmentBarrier: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        if subviews.count == 1 {
+            return subviews[0].sizeThatFits(proposal)
         }
+        var maxWidth: CGFloat = 0
+        var totalHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(proposal)
+            maxWidth = max(maxWidth, size.width)
+            totalHeight += size.height
+        }
+        return CGSize(width: maxWidth, height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        if subviews.count == 1 {
+            // 原样转交量尺寸时的提议，避免子视图尺寸缓存失配导致整棵 Markdown 重排。
+            subviews[0].place(at: bounds.origin, proposal: proposal)
+            return
+        }
+        var y = bounds.minY
+        for subview in subviews {
+            let size = subview.sizeThatFits(proposal)
+            subview.place(at: CGPoint(x: bounds.minX, y: y), proposal: proposal)
+            y += size.height
+        }
+    }
+
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout ()) -> CGFloat? {
+        nil
+    }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout ()) -> CGFloat? {
+        nil
     }
 }
 
-/// 贴底跟随：macOS 15 / iOS 18 起听「可滚高度」与滚动相位；更早的系统退回「行数变了就合并滚一次」。
-private struct TailFollow: ViewModifier {
-    @Binding var followsTail: Bool
-    let rowCount: Int
-    let repin: () -> Void
-    /// 用户开始拖 / 滚：取消在排的贴底滚动。
-    let onUserScroll: () -> Void
+// MARK: - 原生滚动几何与状态机
+
+/// 从底层 `NSScrollView` / `UIScrollView` 采样出的一拍滚动几何（统一折算到自上而下坐标系）。
+struct UDTranscriptScrollSnapshot: Equatable, Sendable {
+    var contentHeight: CGFloat
+    var containerHeight: CGFloat
+    var visibleMaxY: CGFloat
+    /// 平台原生滚动偏移 Y（用于判别 clip 偏移是否真的动了，避免尺寸变更伴随的空通知误判为用户滚动）。
+    var clipOriginY: CGFloat
+
+    var tailGeometry: UDTranscriptScrollPolicy.TailGeometry {
+        UDTranscriptScrollPolicy.TailGeometry(
+            contentHeight: contentHeight,
+            containerHeight: containerHeight,
+            visibleMaxY: visibleMaxY)
+    }
+}
+
+/// AppKit / UIKit 滚动坐标换算（纯函数，单测直接覆 `isFlipped` 正反两种文档坐标系与 insets）。
+enum UDTranscriptNativeScrollMath {
+    /// 把 AppKit `NSScrollView` 的文档高、可见区与内边距折算为统一的自上而下 `UDTranscriptScrollSnapshot`。
+    nonisolated static func macOSSnapshot(
+        documentHeight: CGFloat,
+        visibleRect: CGRect,
+        topInset: CGFloat,
+        bottomInset: CGFloat,
+        isFlipped: Bool,
+        clipOriginY: CGFloat
+    ) -> UDTranscriptScrollSnapshot {
+        let docHeight = documentHeight.isFinite ? max(0, documentHeight) : 0
+        let containerHeight = visibleRect.height.isFinite
+            ? max(0, visibleRect.height - topInset - bottomInset) : 0
+        let visibleMaxY: CGFloat
+        if isFlipped {
+            visibleMaxY = visibleRect.maxY - bottomInset
+        } else {
+            if docHeight <= containerHeight {
+                visibleMaxY = containerHeight
+            } else {
+                let distanceToBottom = max(0, visibleRect.minY + bottomInset)
+                visibleMaxY = docHeight - distanceToBottom
+            }
+        }
+        return UDTranscriptScrollSnapshot(
+            contentHeight: docHeight,
+            containerHeight: containerHeight,
+            visibleMaxY: visibleMaxY,
+            clipOriginY: clipOriginY)
+    }
+
+    /// AppKit 贴底目标 `clipView.bounds.origin.y`（调用方再经 `constrainBoundsRect` 夹紧）。
+    nonisolated static func macOSTargetBottomOriginY(
+        documentHeight: CGFloat,
+        clipHeight: CGFloat,
+        topInset: CGFloat,
+        bottomInset: CGFloat,
+        isFlipped: Bool
+    ) -> CGFloat {
+        guard documentHeight.isFinite, clipHeight.isFinite else { return 0 }
+        if isFlipped {
+            return max(-topInset, documentHeight + bottomInset - clipHeight)
+        } else {
+            return -bottomInset
+        }
+    }
+
+    /// UIKit 贴底目标 `scrollView.contentOffset.y`。
+    nonisolated static func iOSTargetBottomOffsetY(
+        contentHeight: CGFloat,
+        containerHeight: CGFloat,
+        topInset: CGFloat,
+        bottomInset: CGFloat
+    ) -> CGFloat {
+        guard contentHeight.isFinite, containerHeight.isFinite else { return -topInset }
+        return max(-topInset, contentHeight - containerHeight + bottomInset)
+    }
+}
+
+/// 非响应式的贴底控制器（`@State` 持有引用；属性变更不触发 `UDAgentTranscript.body` 重算）。
+@MainActor
+final class UDTranscriptScrollController {
+    private(set) var followsTail = true
+    private let coalescer: UDTailScrollCoalescer
+    private var lastGeometry: UDTranscriptScrollPolicy.TailGeometry?
+    private var lastContentHeight: CGFloat?
+    private var lastContainerHeight: CGFloat?
+    private var lastClipOriginY: CGFloat?
+    private var isLiveScrolling = false
+    private var isProgrammaticScroll = false
+    private var pendingPinOnAttach = false
+
+    /// 底层滚动容器提供的直接贴底动作：返回 `true` 表示容器已附着并完成（或已在底）。
+    var scrollToBottomAction: (() -> Bool)?
+    /// 读取贴底后最新几何，用来刷新基准线。
+    var currentSnapshotProvider: (() -> UDTranscriptScrollSnapshot?)?
+
+    init(delay: Double = UDTranscriptScrollPolicy.coalescingDelay) {
+        self.coalescer = UDTailScrollCoalescer(delay: delay)
+    }
+
+    var isRepinPending: Bool { coalescer.isPending }
+
+    func cancelPending() {
+        coalescer.cancel()
+        pendingPinOnAttach = false
+    }
+
+    func resetForConversationChange() {
+        coalescer.cancel()
+        followsTail = true
+        lastGeometry = nil
+        lastContentHeight = nil
+        lastContainerHeight = nil
+        lastClipOriginY = nil
+        isLiveScrolling = false
+        pendingPinOnAttach = false
+        scheduleRepin()
+    }
+
+    func handleAttached(snapshot: UDTranscriptScrollSnapshot?) {
+        if let snapshot {
+            recordBaseline(snapshot)
+        }
+        if pendingPinOnAttach, followsTail {
+            pendingPinOnAttach = false
+            performPinIfFollowing()
+        }
+    }
+
+    func handleDetached() {
+        coalescer.cancel()
+        isLiveScrolling = false
+    }
+
+    func handleWillStartLiveScroll() {
+        isLiveScrolling = true
+        followsTail = false
+        coalescer.cancel()
+        pendingPinOnAttach = false
+    }
+
+    func handleDidEndLiveScroll(snapshot: UDTranscriptScrollSnapshot) {
+        isLiveScrolling = false
+        let geo = snapshot.tailGeometry
+        followsTail = geo.isNearBottom
+        recordBaseline(snapshot)
+    }
+
+    /// iOS 18+ `.onScrollPhaseChange(.idle)` 入口。
+    func handleScrollIdle(visibleMaxY: CGFloat, contentHeight: CGFloat) {
+        isLiveScrolling = false
+        followsTail = UDTranscriptScrollPolicy.isNearBottom(
+            visibleMaxY: visibleMaxY, contentHeight: contentHeight)
+    }
+
+    /// iOS 18+ `.onScrollGeometryChange` 入口。
+    func handleSwiftUIGeometryChange(
+        from old: UDTranscriptScrollPolicy.TailGeometry,
+        to new: UDTranscriptScrollPolicy.TailGeometry
+    ) {
+        if UDTranscriptScrollPolicy.needsRepin(from: old, to: new) {
+            scheduleRepin()
+        }
+    }
+
+    /// AppKit `clipView` `boundsDidChange` 入口：区分「纯用户滚轮 / 拖滚动条」与「布局增高伴随的空通知」。
+    func handleBoundsDidChange(snapshot: UDTranscriptScrollSnapshot) {
+        guard !isProgrammaticScroll else { return }
+        let newGeo = snapshot.tailGeometry
+        if isLiveScrolling {
+            recordBaseline(snapshot)
+            return
+        }
+        let sizesStable = lastContentHeight.map { abs($0 - snapshot.contentHeight) <= 0.5 } ?? false
+            && lastContainerHeight.map { abs($0 - snapshot.containerHeight) <= 0.5 } ?? false
+        let originMoved = lastClipOriginY.map { abs($0 - snapshot.clipOriginY) > 0.5 } ?? false
+
+        if originMoved {
+            followsTail = newGeo.isNearBottom
+            if !followsTail {
+                coalescer.cancel()
+                pendingPinOnAttach = false
+            }
+        } else if !sizesStable, let oldGeo = lastGeometry,
+                  UDTranscriptScrollPolicy.needsRepin(from: oldGeo, to: newGeo) {
+            scheduleRepin()
+        }
+        recordBaseline(snapshot)
+    }
+
+    /// 用户点击「显示更早」展开顶部历史行前主动退出贴底，防止内容增高后被补滚拽回底部。
+    func disengageForEarlierExpansion() {
+        followsTail = false
+        coalescer.cancel()
+        pendingPinOnAttach = false
+    }
+
+    /// AppKit `documentView` / `clipView` `frameDidChange` 入口：内容增高或视口变矮时合并补滚。
+    func handleGeometryDidChange(snapshot: UDTranscriptScrollSnapshot) {
+        guard !isProgrammaticScroll else { return }
+        let newGeo = snapshot.tailGeometry
+        if !isLiveScrolling, let oldGeo = lastGeometry,
+           UDTranscriptScrollPolicy.needsRepin(from: oldGeo, to: newGeo) {
+            scheduleRepin()
+        }
+        recordBaseline(snapshot)
+    }
+
+    func scheduleRepin() {
+        guard followsTail else { return }
+        coalescer.schedule { [weak self] in
+            self?.performPinIfFollowing()
+        }
+    }
+
+    func performPinIfFollowing() {
+        guard followsTail else { return }
+        guard let action = scrollToBottomAction else {
+            pendingPinOnAttach = true
+            return
+        }
+        isProgrammaticScroll = true
+        let didScroll = action()
+        isProgrammaticScroll = false
+        if !didScroll {
+            pendingPinOnAttach = true
+            return
+        }
+        pendingPinOnAttach = false
+        if let postPin = currentSnapshotProvider?() {
+            recordBaseline(postPin)
+        }
+    }
+
+    private func recordBaseline(_ snapshot: UDTranscriptScrollSnapshot) {
+        lastGeometry = snapshot.tailGeometry
+        lastContentHeight = snapshot.contentHeight
+        lastContainerHeight = snapshot.containerHeight
+        lastClipOriginY = snapshot.clipOriginY
+    }
+}
+
+// MARK: - 平台修饰符与原生滚动探针
+
+private struct TranscriptTailFollowModifier: ViewModifier {
+    let controller: UDTranscriptScrollController
 
     func body(content: Content) -> some View {
-        if #available(macOS 15, iOS 18, *) {
-            content
-                // `.bottom` 会把短于视口的内容贴到底部、顶上留一大块空白；只覆盖短内容的对齐角色。
-                .defaultScrollAnchor(.top, for: .alignment)
-                .onScrollPhaseChange { _, phase, context in
-                    if phase == .tracking || phase == .interacting {
-                        followsTail = false
-                        onUserScroll()
-                    }
-                    if phase == .idle {
-                        followsTail = UDTranscriptScrollPolicy.isNearBottom(
-                            visibleMaxY: context.geometry.visibleRect.maxY,
-                            contentHeight: context.geometry.contentSize.height)
-                    }
-                }
-                .onScrollGeometryChange(for: UDTranscriptScrollPolicy.TailGeometry.self) { geometry in
-                    UDTranscriptScrollPolicy.TailGeometry(
-                        contentHeight: geometry.contentSize.height,
-                        containerHeight: geometry.containerSize.height,
-                        visibleMaxY: geometry.visibleRect.maxY)
-                } action: { old, new in
-                    if UDTranscriptScrollPolicy.needsRepin(from: old, to: new) { repin() }
-                }
+        #if os(macOS)
+        if #available(macOS 15, *) {
+            // `.bottom` 会把短于视口的内容贴到底部、顶上留一大块空白；只覆盖短内容的对齐角色。
+            content.defaultScrollAnchor(.top, for: .alignment)
         } else {
-            content.onChange(of: rowCount) { _, _ in repin() }
+            content
+        }
+        #else
+        content
+            .defaultScrollAnchor(.top, for: .alignment)
+            .onScrollPhaseChange { _, phase, context in
+                if phase == .tracking || phase == .interacting {
+                    controller.handleWillStartLiveScroll()
+                }
+                if phase == .idle {
+                    controller.handleScrollIdle(
+                        visibleMaxY: context.geometry.visibleRect.maxY,
+                        contentHeight: context.geometry.contentSize.height)
+                }
+            }
+            .onScrollGeometryChange(for: UDTranscriptScrollPolicy.TailGeometry.self) { geometry in
+                UDTranscriptScrollPolicy.TailGeometry(
+                    contentHeight: geometry.contentSize.height,
+                    containerHeight: geometry.containerSize.height,
+                    visibleMaxY: geometry.visibleRect.maxY)
+            } action: { old, new in
+                controller.handleSwiftUIGeometryChange(from: old, to: new)
+            }
+        #endif
+    }
+}
+
+#if os(macOS)
+private struct UDTranscriptScrollProbe: NSViewRepresentable {
+    let controller: UDTranscriptScrollController
+
+    func makeNSView(context: Context) -> TranscriptScrollProbeView {
+        let view = TranscriptScrollProbeView()
+        view.controller = controller
+        return view
+    }
+
+    func updateNSView(_ nsView: TranscriptScrollProbeView, context: Context) {
+        nsView.controller = controller
+        nsView.ensureAttached()
+    }
+
+    static func dismantleNSView(_ nsView: TranscriptScrollProbeView, coordinator: ()) {
+        nsView.detach()
+    }
+}
+
+/// 装在 `ScrollView` 内容里的 0×0 透明视图：找到外层 `NSScrollView`，接管几何通知与 O(1) 贴底滚动。
+private final class TranscriptScrollProbeView: NSView {
+    weak var controller: UDTranscriptScrollController? {
+        didSet { bindControllerActions() }
+    }
+
+    private weak var observedScrollView: NSScrollView?
+    private weak var observedClipView: NSClipView?
+    private weak var observedDocumentView: NSView?
+    private var didRetryAttach = false
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            detach()
+        } else {
+            attach()
+        }
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if superview != nil, window != nil { attach() }
+    }
+
+    func ensureAttached() {
+        guard window != nil else { return }
+        if observedScrollView == nil {
+            attach()
+        } else {
+            syncDocumentObserver()
+            bindControllerActions()
+        }
+    }
+
+    func attach() {
+        guard let scroll = enclosingScrollView else {
+            guard !didRetryAttach else { return }
+            didRetryAttach = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.didRetryAttach = false
+                guard self.window != nil else { return }
+                self.attach()
+            }
+            return
+        }
+        guard scroll !== observedScrollView else {
+            syncDocumentObserver()
+            bindControllerActions()
+            return
+        }
+        detach()
+        observedScrollView = scroll
+        let clip = scroll.contentView
+        clip.postsBoundsChangedNotifications = true
+        clip.postsFrameChangedNotifications = true
+        observedClipView = clip
+
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(willStartLiveScroll(_:)),
+                           name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        center.addObserver(self, selector: #selector(didEndLiveScroll(_:)),
+                           name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+        center.addObserver(self, selector: #selector(clipBoundsDidChange(_:)),
+                           name: NSView.boundsDidChangeNotification, object: clip)
+        center.addObserver(self, selector: #selector(geometryDidChange(_:)),
+                           name: NSView.frameDidChangeNotification, object: clip)
+        syncDocumentObserver()
+        bindControllerActions()
+        controller?.handleAttached(snapshot: currentSnapshot())
+    }
+
+    func detach() {
+        didRetryAttach = false
+        guard observedScrollView != nil || observedClipView != nil || observedDocumentView != nil else { return }
+        NotificationCenter.default.removeObserver(self)
+        observedScrollView = nil
+        observedClipView = nil
+        observedDocumentView = nil
+        controller?.scrollToBottomAction = nil
+        controller?.currentSnapshotProvider = nil
+        controller?.handleDetached()
+    }
+
+    private func syncDocumentObserver() {
+        guard let scroll = observedScrollView else { return }
+        let doc = scroll.documentView
+        guard doc !== observedDocumentView else { return }
+        let center = NotificationCenter.default
+        if let oldDoc = observedDocumentView {
+            center.removeObserver(self, name: NSView.frameDidChangeNotification, object: oldDoc)
+        }
+        observedDocumentView = doc
+        if let doc {
+            doc.postsFrameChangedNotifications = true
+            center.addObserver(self, selector: #selector(geometryDidChange(_:)),
+                               name: NSView.frameDidChangeNotification, object: doc)
+        }
+    }
+
+    private func bindControllerActions() {
+        guard let controller else { return }
+        controller.scrollToBottomAction = { [weak self] in
+            self?.scrollToBottom() ?? false
+        }
+        controller.currentSnapshotProvider = { [weak self] in
+            self?.currentSnapshot()
+        }
+    }
+
+    private func currentSnapshot() -> UDTranscriptScrollSnapshot? {
+        guard let scroll = observedScrollView, let doc = scroll.documentView else { return nil }
+        let clip = scroll.contentView
+        let insets = clip.contentInsets
+        return UDTranscriptNativeScrollMath.macOSSnapshot(
+            documentHeight: doc.frame.height,
+            visibleRect: clip.documentVisibleRect,
+            topInset: insets.top,
+            bottomInset: insets.bottom,
+            isFlipped: doc.isFlipped,
+            clipOriginY: clip.bounds.origin.y)
+    }
+
+    private func scrollToBottom() -> Bool {
+        guard let scroll = observedScrollView, let doc = scroll.documentView else { return false }
+        let clip = scroll.contentView
+        let insets = clip.contentInsets
+        let rawY = UDTranscriptNativeScrollMath.macOSTargetBottomOriginY(
+            documentHeight: doc.frame.height,
+            clipHeight: clip.bounds.height,
+            topInset: insets.top,
+            bottomInset: insets.bottom,
+            isFlipped: doc.isFlipped)
+        let constrained = clip.constrainBoundsRect(
+            NSRect(origin: NSPoint(x: clip.bounds.origin.x, y: rawY), size: clip.bounds.size))
+        guard abs(clip.bounds.origin.y - constrained.origin.y) > 0.5 else { return true }
+        clip.scroll(to: constrained.origin)
+        scroll.reflectScrolledClipView(clip)
+        return true
+    }
+
+    @objc private func willStartLiveScroll(_ note: Notification) {
+        controller?.handleWillStartLiveScroll()
+    }
+
+    @objc private func didEndLiveScroll(_ note: Notification) {
+        syncDocumentObserver()
+        if let snapshot = currentSnapshot() {
+            controller?.handleDidEndLiveScroll(snapshot: snapshot)
+        }
+    }
+
+    @objc private func clipBoundsDidChange(_ note: Notification) {
+        syncDocumentObserver()
+        if let snapshot = currentSnapshot() {
+            controller?.handleBoundsDidChange(snapshot: snapshot)
+        }
+    }
+
+    @objc private func geometryDidChange(_ note: Notification) {
+        syncDocumentObserver()
+        if let snapshot = currentSnapshot() {
+            controller?.handleGeometryDidChange(snapshot: snapshot)
         }
     }
 }
+#elseif canImport(UIKit)
+private struct UDTranscriptScrollProbe: UIViewRepresentable {
+    let controller: UDTranscriptScrollController
+
+    func makeUIView(context: Context) -> TranscriptScrollProbeView {
+        let view = TranscriptScrollProbeView()
+        view.controller = controller
+        return view
+    }
+
+    func updateUIView(_ uiView: TranscriptScrollProbeView, context: Context) {
+        uiView.controller = controller
+        uiView.ensureAttached()
+    }
+
+    static func dismantleUIView(_ uiView: TranscriptScrollProbeView, coordinator: ()) {
+        uiView.detach()
+    }
+}
+
+/// 装在 `ScrollView` 内容里的 0×0 不可交互视图：找到外层 `UIScrollView`，提供 O(1) 贴底 `setContentOffset`。
+private final class TranscriptScrollProbeView: UIView {
+    weak var controller: UDTranscriptScrollController? {
+        didSet { bindControllerActions() }
+    }
+
+    private weak var observedScrollView: UIScrollView?
+    private var didRetryAttach = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isHidden = true
+        isUserInteractionEnabled = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            detach()
+        } else {
+            attach()
+        }
+    }
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        if superview != nil, window != nil { attach() }
+    }
+
+    func ensureAttached() {
+        guard window != nil else { return }
+        if observedScrollView == nil {
+            attach()
+        } else {
+            bindControllerActions()
+        }
+    }
+
+    func attach() {
+        guard let scroll = enclosingUIScrollView() else {
+            guard !didRetryAttach else { return }
+            didRetryAttach = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.didRetryAttach = false
+                guard self.window != nil else { return }
+                self.attach()
+            }
+            return
+        }
+        observedScrollView = scroll
+        bindControllerActions()
+        controller?.handleAttached(snapshot: nil)
+    }
+
+    func detach() {
+        didRetryAttach = false
+        observedScrollView = nil
+        controller?.scrollToBottomAction = nil
+        controller?.currentSnapshotProvider = nil
+        controller?.handleDetached()
+    }
+
+    private func enclosingUIScrollView() -> UIScrollView? {
+        var node = superview
+        while let current = node {
+            if let scroll = current as? UIScrollView { return scroll }
+            node = current.superview
+        }
+        return nil
+    }
+
+    private func bindControllerActions() {
+        guard let controller else { return }
+        controller.scrollToBottomAction = { [weak self] in
+            self?.scrollToBottom() ?? false
+        }
+    }
+
+    private func scrollToBottom() -> Bool {
+        guard let scroll = observedScrollView else { return false }
+        let insets = scroll.adjustedContentInset
+        let targetY = UDTranscriptNativeScrollMath.iOSTargetBottomOffsetY(
+            contentHeight: scroll.contentSize.height,
+            containerHeight: scroll.bounds.height,
+            topInset: insets.top,
+            bottomInset: insets.bottom)
+        guard abs(scroll.contentOffset.y - targetY) > 0.5 else { return true }
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: targetY), animated: false)
+        return true
+    }
+}
+#endif

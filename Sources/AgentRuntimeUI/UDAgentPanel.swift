@@ -59,11 +59,7 @@ public struct UDAgentPanel<Context: Sendable, Message: View, ToolCard: View, Hea
     @ViewBuilder let header: () -> Header
     @ViewBuilder let toolbar: () -> Toolbar
 
-    @State private var draft = ""
-    @State private var hint: String?
-    @State private var slashSelection = 0
-    @State private var slashDismissed = false
-    @FocusState private var inputFocused: Bool
+    @State private var draftBridge = UDAgentDraftBridge()
 
     public init(
         session: AgentRuntimeSession<Context>,
@@ -106,26 +102,18 @@ public struct UDAgentPanel<Context: Sendable, Message: View, ToolCard: View, Hea
                     systemImage: text.emptySystemImage,
                     title: text.emptyTitle, message: text.emptyMessage, capabilities: text.capabilities,
                     suggestions: text.suggestions, actionTitle: text.emptyActionTitle,
-                    onSuggestion: { draft = $0; inputFocused = true }, onAction: onEmptyAction)
+                    onSuggestion: { draftBridge.seed($0) }, onAction: onEmptyAction)
             }
-            slashOverlay
-            UDAgentQueueStrip(
-                items: session.queuedMessages.map { item in
-                    UDAgentQueueItem(id: item.id, text: session.queuedDisplayOverrides[item.id] ?? item.text,
-                                     sendsAtNextStep: item.delivery == .nextStep)
-                },
-                onSendNow: { session.sendQueuedAtNextStep(id: $0) },
-                onEdit: { id in
-                    if let restored = session.takeQueuedForEditing(id: id) {
-                        draft = restored
-                        inputFocused = true
-                    }
-                },
-                onRemove: { session.removeQueued(id: $0) })
-            .padding(EdgeInsets(top: 6, leading: 10, bottom: 0, trailing: 10))
-            composer
+            // 独立成视图：草稿打字、`/` 菜单、排队条带与 `isBusy` 变更只重算输入区，
+            // 不让 `UDAgentPanel.body` 与 200 行消息流跟着每次击键重建。
+            UDAgentPanelInputArea(
+                session: session,
+                placeholder: text.placeholder,
+                slashCommands: slashCommands,
+                onSlashCommand: onSlashCommand,
+                draftBridge: draftBridge,
+                toolbar: toolbar)
         }
-        .background(commandReturnShortcut)
     }
 
     // MARK: - 行
@@ -154,13 +142,90 @@ public struct UDAgentPanel<Context: Sendable, Message: View, ToolCard: View, Hea
             UDAgentToolTrace(name: String(localized: "结果", bundle: ModuleBundle.bundle, comment: "没有对应工具调用的工具结果的标题"), arguments: "", result: content, status: isError ? .failed : .done)
         }
     }
+}
+
+// MARK: - 底部输入区隔离
+
+/// 空状态建议按钮 → 输入区草稿的单向投递桥。非 `@Observable`，读写不会触发 `UDAgentPanel.body` 重算。
+@MainActor
+private final class UDAgentDraftBridge {
+    private var pendingSeed: String?
+    private var handler: ((String) -> Void)?
+
+    func attach(_ handler: @escaping (String) -> Void) {
+        self.handler = handler
+        if let pending = pendingSeed {
+            pendingSeed = nil
+            handler(pending)
+        }
+    }
+
+    func detach() {
+        handler = nil
+    }
+
+    func seed(_ text: String) {
+        if let handler {
+            handler(text)
+        } else {
+            pendingSeed = text
+        }
+    }
+}
+
+/// 底部输入区（`/` 菜单 + 排队条带 + `UDAgentComposer` + ⌘↩ 快捷键）。
+/// 独立成子视图后，打字、焦点切换、排队变更和 `session.isBusy` 翻转不再让消息流重算。
+private struct UDAgentPanelInputArea<Context: Sendable, Toolbar: View>: View {
+    let session: AgentRuntimeSession<Context>
+    let placeholder: String
+    let slashCommands: SlashCommandMatcher?
+    let onSlashCommand: (SlashCommand, String) -> SlashCommandOutcome
+    let draftBridge: UDAgentDraftBridge
+    @ViewBuilder let toolbar: () -> Toolbar
+
+    @State private var draft = ""
+    @State private var hint: String?
+    @State private var slashSelection = 0
+    @State private var slashDismissed = false
+    @FocusState private var inputFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            slashOverlay
+            UDAgentQueueStrip(
+                items: session.queuedMessages.map { item in
+                    UDAgentQueueItem(id: item.id, text: session.queuedDisplayOverrides[item.id] ?? item.text,
+                                     sendsAtNextStep: item.delivery == .nextStep)
+                },
+                onSendNow: { session.sendQueuedAtNextStep(id: $0) },
+                onEdit: { id in
+                    if let restored = session.takeQueuedForEditing(id: id) {
+                        draft = restored
+                        inputFocused = true
+                    }
+                },
+                onRemove: { session.removeQueued(id: $0) })
+            .padding(EdgeInsets(top: 6, leading: 10, bottom: 0, trailing: 10))
+            composer
+        }
+        .background(commandReturnShortcut)
+        .onAppear {
+            let draftBinding = $draft
+            let focusBinding = $inputFocused
+            draftBridge.attach { text in
+                draftBinding.wrappedValue = text
+                focusBinding.wrappedValue = true
+            }
+        }
+        .onDisappear { draftBridge.detach() }
+    }
 
     // MARK: - 输入区
 
     private var composer: some View {
         UDAgentComposer(
             text: $draft,
-            placeholder: text.placeholder,
+            placeholder: placeholder,
             status: hint,
             canSend: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             canStop: session.isBusy,
@@ -319,7 +384,7 @@ struct UDAgentPanelFooter<Context: Sendable, Message: View>: View {
 
 /// 缺省的 assistant 文字：内联 Markdown（加粗、代码、链接），保留换行。块级 Markdown
 /// （列表、代码块、表格）请传 app 自己的渲染器。
-public struct UDAgentPlainMessage: View {
+public struct UDAgentPlainMessage: View, Equatable {
     let text: String
     public init(_ text: String) { self.text = text }
 
@@ -339,13 +404,13 @@ public struct UDAgentPlainMessage: View {
 }
 
 /// 缺省的工具卡。
-public struct UDAgentDefaultToolCard: View {
+public struct UDAgentDefaultToolCard: View, Equatable {
     let item: AgentToolCallItem
     public init(_ item: AgentToolCallItem) { self.item = item }
 
     public var body: some View {
         UDAgentToolTrace(name: item.call.name, arguments: item.call.arguments, result: item.result,
-                         status: Self.status(item.status))
+                         resultLength: item.resultLength, status: Self.status(item.status))
     }
 
     static func status(_ status: AgentToolCallItem.Status) -> UDAgentToolTrace.Status {

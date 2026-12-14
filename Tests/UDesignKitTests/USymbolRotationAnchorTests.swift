@@ -92,5 +92,100 @@ final class USymbolRotationAnchorTests: XCTestCase {
         render(spinning: true)
         XCTAssertTrue(USymbolMetrics.hasCachedRotationAnchor(name), "转起来时应按圆心转，轴心得算出来")
     }
+
+    /// 旋转图标下沉到 Core Animation：不转时不挂平台视图；转起来时在 `pivotView.layer` 上挂
+    /// `transform.rotation.z` 顺时针动画，且 `UDButton.swift` 不再使用 `TimelineView`。
+    func testSpinningIconUsesCoreAnimationAndMountsLazily() throws {
+        _ = NSApplication.shared
+        func spinViews(in root: NSView) -> [NSView] {
+            let match = String(describing: type(of: root)).contains("UDSpinningContainerView")
+            return (match ? [root] : []) + root.subviews.flatMap(spinViews)
+        }
+
+        let window = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: 60, height: 60),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = NSView(); window.orderOut(nil) }
+
+        let idleHost = NSHostingView(rootView: UDIconButton(systemImage: "arrow.clockwise", isSpinning: false) {})
+        idleHost.frame = NSRect(x: 0, y: 0, width: 40, height: 40)
+        window.contentView = idleHost
+        window.orderFrontRegardless()
+        idleHost.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(spinViews(in: idleHost).count, 0, "静止图标钮不应挂载旋转容器视图")
+
+        let spinHost = NSHostingView(rootView: UDIconButton(systemImage: "arrow.clockwise", isSpinning: true) {})
+        spinHost.frame = NSRect(x: 0, y: 0, width: 40, height: 40)
+        window.contentView = spinHost
+        spinHost.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        spinHost.layoutSubtreeIfNeeded()
+
+        let containers = spinViews(in: spinHost)
+        XCTAssertEqual(containers.count, 1, "转圈时应挂载 1 个 CA 旋转容器视图")
+        let container = try XCTUnwrap(containers.first)
+        let pivotView = try XCTUnwrap(container.subviews.first)
+        let anim = try XCTUnwrap(pivotView.layer?.animation(forKey: "udesignkit.spin") as? CABasicAnimation,
+                                 "pivotView.layer 上应挂着 Core Animation 旋转动画")
+        XCTAssertEqual(anim.keyPath, "transform.rotation.z")
+        let from = try XCTUnwrap(anim.fromValue as? Double)
+        let to = try XCTUnwrap(anim.toValue as? Double)
+        XCTAssertLessThan(to, from, "macOS 非翻转坐标系顺时针旋转应为负角度增量")
+        XCTAssertEqual(pivotView.layer?.anchorPoint, .zero, "AppKit anchorPoint 应保持 (0, 0) 与 pivot 偏移一致")
+
+        let buttonFile = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/UDesignKit/Controls/UDButton.swift")
+        let source = try String(contentsOf: buttonFile, encoding: .utf8)
+        XCTAssertFalse(source.contains("TimelineView"), "UDButton.swift 不应再使用 TimelineView")
+    }
+
+    /// 旋转时独立 `NSHostingView` 通过 `udIconForegroundColor` 保持按钮前景色（如 `.filled` 的 accentInk），不退回黑白主色。
+    func testSpinningIconPreservesButtonForegroundColor() throws {
+        _ = NSApplication.shared
+        func spinViews(in root: NSView) -> [NSView] {
+            let match = String(describing: type(of: root)).contains("UDSpinningContainerView")
+            return (match ? [root] : []) + root.subviews.flatMap(spinViews)
+        }
+
+        let window = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: 60, height: 60),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = NSView(); window.orderOut(nil) }
+
+        let view = UDIconButton(systemImage: "arrow.clockwise", style: .filled, isSpinning: true) {}
+            .environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(x: 0, y: 0, width: 40, height: 40)
+        window.contentView = host
+        window.orderFrontRegardless()
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        host.layoutSubtreeIfNeeded()
+
+        let container = try XCTUnwrap(spinViews(in: host).first)
+        let pivot = try XCTUnwrap(container.subviews.first)
+        let innerHost = try XCTUnwrap(pivot.subviews.first)
+        innerHost.layoutSubtreeIfNeeded()
+        let rep = try XCTUnwrap(innerHost.bitmapImageRepForCachingDisplay(in: innerHost.bounds))
+        innerHost.cacheDisplay(in: innerHost.bounds, to: rep)
+
+        // 图标应画出带色彩（非灰阶）的像素：accentInk 在深色下有明显饱和度。
+        var hasChromaticPixel = false
+        for y in 0..<rep.pixelsHigh {
+            for x in 0..<rep.pixelsWide {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.alphaComponent > 0.2 else { continue }
+                let spread = max(c.redComponent, c.greenComponent, c.blueComponent)
+                    - min(c.redComponent, c.greenComponent, c.blueComponent)
+                if spread > 0.15 {
+                    hasChromaticPixel = true
+                    break
+                }
+            }
+            if hasChromaticPixel { break }
+        }
+        XCTAssertTrue(hasChromaticPixel, "转圈期间图标应保留 .filled 按钮的强调前景色，而非退回灰阶")
+    }
 }
 #endif

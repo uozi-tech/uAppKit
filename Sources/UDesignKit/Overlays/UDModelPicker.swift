@@ -63,6 +63,10 @@ public struct UDModelPickerAction: Identifiable {
 /// （esc 由承载它的 `.anchoredPanel` 处理）。选中后经环境 `udMenuDismiss` 自动收起。
 ///
 /// 纯展示组件：分组、状态、当前选择都由消费方给；不知道什么是 provider。
+///
+/// **性能**：模型列表由原生 `NSTableView` + 自绘可复用 cell 承载，整表仅挂一个 `NSTrackingArea`；
+/// 过滤结果按 `(groups, query)` 记忆化，悬停与 ↑ ↓ 高亮完全留在 AppKit coordinator 内，
+/// **零 SwiftUI `body` 失效、零重复过滤**。
 public struct UDModelPicker: View {
     let groups: [UDModelPickerGroup]
     let selection: String?
@@ -74,16 +78,8 @@ public struct UDModelPicker: View {
     let onSelect: (UDModelPickerItem) -> Void
 
     @Environment(\.udMenuDismiss) private var dismiss
-    @Environment(\.udPanelAvailableHeight) private var panelAvailableHeight
     @State private var query = ""
-    @State private var highlighted: String?
-    @State private var scrollTarget: ScrollTarget?
-
-    private struct ScrollTarget: Equatable {
-        let token = UUID()
-        let id: String
-        let anchor: UnitPoint?
-    }
+    @State private var controller = UDModelPickerController()
 
     /// 列表区上限（约 10 行）。
     public static let listMaxHeight: CGFloat = 340
@@ -119,35 +115,27 @@ public struct UDModelPicker: View {
         UDModelPickerFilter.filter(groups, query: query)
     }
 
-    private var visibleItems: [UDModelPickerItem] {
-        visibleGroups.flatMap(\.items)
-    }
-
-    private var isSearching: Bool {
-        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
     // MARK: - 视图
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let accent = AccentState.shared.selected
+        let innerWidth = max(0, width - 8)
+        let snapshot = controller.snapshot(groups: groups, query: query)
+        // reserved 8 = 外层 .padding(4) 的上下两份；同一次布局里算出搜索框 + 列表 + 动作行总高。
+        UDPanelListStack(spacing: 0, listMaxHeight: Self.listMaxHeight, reserved: 8) {
             header
-            ScrollViewReader { proxy in
-                list
-                    .onChange(of: scrollTarget) { _, target in
-                        guard let target else { return }
-                        proxy.scrollTo(target.id, anchor: target.anchor)
-                    }
-            }
+            UDModelPickerNativeList(
+                snapshot: snapshot,
+                selection: selection,
+                defaultWidth: innerWidth,
+                accent: accent,
+                controller: controller,
+                onSelect: onSelect,
+                dismiss: dismiss
+            )
+            .udPanelList()
             if !actions.isEmpty {
-                Rectangle().fill(UD.border).frame(height: 1)
-                    .padding(.horizontal, 6).padding(.vertical, 4)
-                ForEach(actions) { action in
-                    UDModelPickerActionRow(action: action) {
-                        dismiss()
-                        action.action()
-                    }
-                }
+                actionsFooter
             }
         }
         .padding(4)
@@ -155,19 +143,7 @@ public struct UDModelPicker: View {
         .background { RoundedRectangle(cornerRadius: 9).fill(UD.overlay) }
         .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(UD.border, lineWidth: 1) }
         .clipShape(RoundedRectangle(cornerRadius: 9))
-        .background { UDModelPickerKeyMonitor(onKey: handle) }
-        .onAppear {
-            highlighted = selection ?? visibleItems.first?.id
-            if let selection {
-                // 等首帧布局落定再滚：长列表里选中的是第 30 个，展开直接看到它。
-                DispatchQueue.main.async { scrollTarget = ScrollTarget(id: selection, anchor: .center) }
-            }
-        }
-        .onChange(of: query) { _, _ in
-            // 搜索时高亮第一条命中，回车就能选；清空搜索回到当前选择。
-            highlighted = isSearching ? visibleItems.first?.id : (selection ?? visibleItems.first?.id)
-            if let id = highlighted { scrollTarget = ScrollTarget(id: id, anchor: nil) }
-        }
+        .background { UDModelPickerKeyMonitor(onKey: controller.handleKey) }
     }
 
     private var header: some View {
@@ -193,99 +169,16 @@ public struct UDModelPicker: View {
         .padding(.bottom, 4)
     }
 
-    /// 列表以外的高度（搜索行 + 外框 padding + 动作行）。都是定高行，直接算，不必实测。
-    private var chromeHeight: CGFloat {
-        44 + (actions.isEmpty ? 0 : 9 + CGFloat(actions.count) * 30)
-    }
-
-    private var listCap: CGFloat {
-        UDPanelListCap.cap(Self.listMaxHeight, available: panelAvailableHeight, chrome: chromeHeight)
-    }
-
-    private var list: some View {
-        // 过滤只跑一遍：`visibleGroups` 是计算属性，每读一次都重新过滤。
-        let groups = visibleGroups
-        return UDCappedScroll(maxHeight: listCap) {
-            VStack(alignment: .leading, spacing: 0) {
-                if groups.isEmpty {
-                    Text(isSearching ? String(localized: "没有匹配「\(query)」的模型", bundle: ModuleBundle.bundle) : String(localized: "还没有配置模型服务", bundle: ModuleBundle.bundle))
-                        .font(UD.font(12))
-                        .foregroundStyle(UD.text3)
-                        .padding(.horizontal, 9).padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                ForEach(groups) { group in
-                    groupHeader(group)
-                    ForEach(group.items) { item in
-                        UDModelPickerRow(item: item,
-                                         selected: item.id == selection,
-                                         highlighted: item.id == highlighted,
-                                         onHover: { if $0 { highlighted = item.id } },
-                                         onTap: { pick(item) })
-                            .id(item.id)
-                    }
+    private var actionsFooter: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle().fill(UD.border).frame(height: 1)
+                .padding(.horizontal, 6).padding(.vertical, 4)
+            ForEach(actions) { action in
+                UDModelPickerActionRow(action: action) {
+                    dismiss()
+                    action.action()
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func groupHeader(_ group: UDModelPickerGroup) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Text(group.title)
-                    .font(UD.font(10.5, weight: .medium))
-                    .foregroundStyle(UD.text4)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if group.status == .loading {
-                    Text("加载中…", bundle: ModuleBundle.bundle).font(UD.font(10)).foregroundStyle(UD.text4)
-                }
-            }
-            if case .failed(let message) = group.status, !isSearching {
-                Text(message)
-                    .font(UD.font(10.5))
-                    .foregroundStyle(UD.danger)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(message)
-            } else if group.items.isEmpty, group.status == .ready {
-                Text("没有可用模型", bundle: ModuleBundle.bundle).font(UD.font(10.5)).foregroundStyle(UD.text4)
-            }
-        }
-        .padding(.horizontal, 9)
-        .padding(.top, 8).padding(.bottom, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    // MARK: - 选择与键盘
-
-    private func pick(_ item: UDModelPickerItem) {
-        onSelect(item)
-        dismiss()
-    }
-
-    private func handle(_ key: UDModelPickerKeyMonitor.Key) -> Bool {
-        let items = visibleItems
-        switch key {
-        case .up, .down:
-            guard !items.isEmpty else { return true }
-            let current = highlighted.flatMap { id in items.firstIndex { $0.id == id } }
-            let next: Int
-            switch (key, current) {
-            case (.up, let i?):   next = max(i - 1, 0)
-            case (.down, let i?): next = min(i + 1, items.count - 1)
-            case (.up, nil):      next = items.count - 1
-            default:              next = 0
-            }
-            highlighted = items[next].id
-            scrollTarget = ScrollTarget(id: items[next].id, anchor: nil)
-            return true
-        case .enter:
-            guard let id = highlighted, let item = items.first(where: { $0.id == id }) else { return false }
-            pick(item)
-            return true
         }
     }
 }
@@ -307,47 +200,699 @@ enum UDModelPickerFilter {
     }
 }
 
-private struct UDModelPickerRow: View {
-    let item: UDModelPickerItem
-    let selected: Bool
-    let highlighted: Bool
-    let onHover: (Bool) -> Void
-    let onTap: () -> Void
+// MARK: - 记忆化过滤与 AppKit 原生列表
 
-    /// hover 行底。提成常量而非在 body 里现调 `UD.dyn`——理由见 `UD.dyn` 的注释。
-    private static let highlightBg = UD.dyn(.white(0.05), .black(0.05))
+struct UDModelPickerGroupHeaderData: Equatable {
+    let id: String
+    let title: String
+    let isLoading: Bool
+    let errorMessage: String?
+    let showsEmptyPlaceholder: Bool
+}
 
-    var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 8) {
-                Text(item.title)
-                    .font(UD.font(12.5))
-                    .foregroundStyle(selected ? UD.accentInk : UD.text2)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let detail = item.detail {
-                    Text(detail).font(UD.font(10.5)).foregroundStyle(UD.text4).lineLimit(1)
+enum UDModelPickerNativeRow: Equatable {
+    case empty(String)
+    case groupHeader(UDModelPickerGroupHeaderData)
+    case item(UDModelPickerItem)
+}
+
+/// 一次 `(groups, query)` 过滤的不可变快照：扁平行列表、可导航项表、O(1) 反查索引以及按宽缓存的行高。
+/// 装成引用传给 `NSViewRepresentable`，避免 SwiftUI 对大数组做逐元素反射比较。
+@MainActor
+final class UDModelPickerSnapshot {
+    let query: String
+    let isSearching: Bool
+    let rows: [UDModelPickerNativeRow]
+    let navigableItems: [UDModelPickerItem]
+    let rowIndexByItemID: [String: Int]
+    let navigableIndexByItemID: [String: Int]
+
+    private var cachedWidth: CGFloat?
+    private var cachedHeights: [CGFloat] = []
+    private var cachedTotalHeight: CGFloat = 0
+
+    init(groups: [UDModelPickerGroup], query: String) {
+        self.query = query
+        let isSearching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        self.isSearching = isSearching
+
+        let visibleGroups = UDModelPickerFilter.filter(groups, query: query)
+        var rows: [UDModelPickerNativeRow] = []
+        var navigableItems: [UDModelPickerItem] = []
+        var rowIndexByItemID: [String: Int] = [:]
+        var navigableIndexByItemID: [String: Int] = [:]
+
+        if visibleGroups.isEmpty {
+            let message = isSearching
+                ? String(localized: "没有匹配「\(query)」的模型", bundle: ModuleBundle.bundle)
+                : String(localized: "还没有配置模型服务", bundle: ModuleBundle.bundle)
+            rows.append(.empty(message))
+        } else {
+            let estimatedItems = visibleGroups.reduce(0) { $0 + $1.items.count }
+            rows.reserveCapacity(visibleGroups.count + estimatedItems)
+            navigableItems.reserveCapacity(estimatedItems)
+            rowIndexByItemID.reserveCapacity(estimatedItems)
+            navigableIndexByItemID.reserveCapacity(estimatedItems)
+
+            for group in visibleGroups {
+                let errorMessage: String? = if case .failed(let message) = group.status, !isSearching {
+                    message
+                } else {
+                    nil
                 }
-                if selected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(UD.accentInk)
+                let showsEmptyPlaceholder = errorMessage == nil && group.items.isEmpty && group.status == .ready
+                rows.append(.groupHeader(UDModelPickerGroupHeaderData(
+                    id: group.id,
+                    title: group.title,
+                    isLoading: group.status == .loading,
+                    errorMessage: errorMessage,
+                    showsEmptyPlaceholder: showsEmptyPlaceholder
+                )))
+                for item in group.items {
+                    let rowIdx = rows.count
+                    let navIdx = navigableItems.count
+                    rows.append(.item(item))
+                    navigableItems.append(item)
+                    if rowIndexByItemID[item.id] == nil {
+                        rowIndexByItemID[item.id] = rowIdx
+                        navigableIndexByItemID[item.id] = navIdx
+                    }
                 }
             }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 9)
-            .background {
-                RoundedRectangle(cornerRadius: UD.Radius.sm)
-                    .fill(selected ? UD.rowSelected : highlighted ? Self.highlightBg : .clear)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: UD.Radius.sm))
         }
-        .buttonStyle(.udPlain)
-        .onHover(perform: onHover)
-        // 行尾说明（如「不在列表中」）也要念出来，不能被标签整个盖掉。
-        .udHelp(item.title, accessibilityName: item.detail.map { "\(item.title), \($0)" } ?? item.title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+
+        self.rows = rows
+        self.navigableItems = navigableItems
+        self.rowIndexByItemID = rowIndexByItemID
+        self.navigableIndexByItemID = navigableIndexByItemID
+    }
+
+    func metrics(forWidth width: CGFloat) -> (heights: [CGFloat], total: CGFloat) {
+        if let cachedWidth, abs(cachedWidth - width) < 0.5 {
+            return (cachedHeights, cachedTotalHeight)
+        }
+        var heights: [CGFloat] = []
+        heights.reserveCapacity(rows.count)
+        var total: CGFloat = 0
+        for row in rows {
+            let h = UDModelPickerLayout.rowHeight(for: row, width: width)
+            heights.append(h)
+            total += h
+        }
+        cachedWidth = width
+        cachedHeights = heights
+        cachedTotalHeight = total
+        return (heights, total)
+    }
+}
+
+/// 持有过滤记忆化缓存与键盘桥接的控制器（**刻意不是 `@Observable`**）：
+/// 悬停与 ↑ ↓ 不经 SwiftUI 状态，因此不会触发 `UDModelPicker.body` 重算。
+@MainActor
+final class UDModelPickerController {
+    private var cachedGroups: [UDModelPickerGroup] = []
+    private var cachedQuery: String = ""
+    private var cachedSnapshot: UDModelPickerSnapshot?
+    weak var listCoordinator: UDModelPickerNativeList.Coordinator?
+
+    /// 过滤实际执行次数（供测试断言：悬停 / 键盘 / 刷新图标切换不重跑过滤）。
+    private(set) var filterRunCount = 0
+
+    func snapshot(groups: [UDModelPickerGroup], query: String) -> UDModelPickerSnapshot {
+        if let cachedSnapshot, cachedQuery == query, Self.sameGroups(cachedGroups, groups) {
+            return cachedSnapshot
+        }
+        filterRunCount += 1
+        let snap = UDModelPickerSnapshot(groups: groups, query: query)
+        cachedGroups = groups
+        cachedQuery = query
+        cachedSnapshot = snap
+        return snap
+    }
+
+    func handleKey(_ key: UDModelPickerKeyMonitor.Key) -> Bool {
+        listCoordinator?.handleKey(key) ?? false
+    }
+
+    private static func sameGroups(_ lhs: [UDModelPickerGroup], _ rhs: [UDModelPickerGroup]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        for (a, b) in zip(lhs, rhs) {
+            if a.id != b.id || a.title != b.title || a.status != b.status || a.items != b.items {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+@MainActor
+enum UDModelPickerLayout {
+    static let horizontalPadding: CGFloat = 9
+    static let itemVerticalPadding: CGFloat = 6
+    static let itemSpacing: CGFloat = 8
+    static let itemRowHeight: CGFloat = UDPanelNativeStyle.labelLineHeight + itemVerticalPadding * 2
+
+    static let headerTopPadding: CGFloat = 8
+    static let headerBottomPadding: CGFloat = 4
+    static let headerLineSpacing: CGFloat = 3
+    static let headerTitleSpacing: CGFloat = 6
+
+    static let emptyVerticalPadding: CGFloat = 10
+
+    static let checkmarkWidth: CGFloat = ceil(
+        UDPanelNativeStyle.symbolSize("checkmark", pointSize: 11, weight: .semibold).width
+    )
+    static let loadingText = String(localized: "加载中…", bundle: ModuleBundle.bundle)
+    static let emptyModelsText = String(localized: "没有可用模型", bundle: ModuleBundle.bundle)
+    static let loadingTextWidth: CGFloat = UDPanelNativeStyle.textWidth(loadingText, font: UDPanelNativeStyle.loadingFont)
+
+    static func rowHeight(for row: UDModelPickerNativeRow, width: CGFloat) -> CGFloat {
+        switch row {
+        case .item:
+            return itemRowHeight
+        case .groupHeader(let header):
+            var height = headerTopPadding + UDPanelNativeStyle.groupTitleLineHeight + headerBottomPadding
+            if let errorMessage = header.errorMessage {
+                let textWidth = max(0, width - horizontalPadding * 2)
+                let errorHeight = UDPanelNativeStyle.wrappedTextHeight(
+                    errorMessage,
+                    font: UDPanelNativeStyle.detailFont,
+                    width: textWidth,
+                    maxLines: 2
+                )
+                height += headerLineSpacing + errorHeight
+            } else if header.showsEmptyPlaceholder {
+                height += headerLineSpacing + UDPanelNativeStyle.detailLineHeight
+            }
+            return height
+        case .empty(let message):
+            let textWidth = max(0, width - horizontalPadding * 2)
+            let textHeight = UDPanelNativeStyle.wrappedTextHeight(
+                message,
+                font: UDPanelNativeStyle.emptyFont,
+                width: textWidth
+            )
+            return textHeight + emptyVerticalPadding * 2
+        }
+    }
+}
+
+struct UDModelPickerNativeList: NSViewRepresentable {
+    let snapshot: UDModelPickerSnapshot
+    let selection: String?
+    let defaultWidth: CGFloat
+    let accent: AccentColor
+    let controller: UDModelPickerController
+    let onSelect: (UDModelPickerItem) -> Void
+    let dismiss: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> UDPanelNativeScrollView {
+        let coord = context.coordinator
+        controller.listCoordinator = coord
+        let scroll = coord.makeScrollView()
+        coord.onSelect = onSelect
+        coord.dismiss = dismiss
+        coord.apply(snapshot: snapshot, selection: selection, width: defaultWidth, accent: accent)
+        return scroll
+    }
+
+    func updateNSView(_ nsView: UDPanelNativeScrollView, context: Context) {
+        let coord = context.coordinator
+        controller.listCoordinator = coord
+        coord.onSelect = onSelect
+        coord.dismiss = dismiss
+        coord.apply(snapshot: snapshot, selection: selection, width: defaultWidth, accent: accent)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: UDPanelNativeScrollView, context: Context) -> CGSize? {
+        let width = proposal.width ?? defaultWidth
+        let totalHeight = snapshot.metrics(forWidth: width).total
+        return CGSize(width: width, height: proposal.height ?? totalHeight)
+    }
+
+    static func dismantleNSView(_ nsView: UDPanelNativeScrollView, coordinator: Coordinator) {
+        coordinator.tearDown()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+        private static let cellID = NSUserInterfaceItemIdentifier("UDesignKit.UDModelPicker.cell")
+
+        var onSelect: (UDModelPickerItem) -> Void = { _ in }
+        var dismiss: () -> Void = {}
+
+        private var scrollView: UDPanelNativeScrollView?
+        private var snapshot: UDModelPickerSnapshot?
+        private var rowHeights: [CGFloat] = []
+        private var totalHeight: CGFloat = 0
+        private var appliedSelection: String?
+        private var appliedQuery: String?
+        private var appliedWidth: CGFloat = -1
+        private var appliedAccent: AccentColor?
+        private var didInitialScroll = false
+
+        /// 当前高亮项 id（鼠标悬停与 ↑ ↓ 共用），不走 SwiftUI `@State`。
+        private(set) var highlightedID: String?
+
+        func makeScrollView() -> UDPanelNativeScrollView {
+            if let scrollView { return scrollView }
+            let scroll = UDPanelNativeScrollView(columnIdentifier: "UDesignKit.UDModelPicker.column")
+            let table = scroll.tableView
+            table.dataSource = self
+            table.delegate = self
+            table.rowHeight = UDModelPickerLayout.itemRowHeight
+            table.onHoverRow = { [weak self] row in self?.handleHover(row: row) }
+            table.onClickRow = { [weak self] row in self?.handleClick(row: row) }
+            scroll.onLayoutReady = { [weak self] in self?.handleLayoutReady() }
+            self.scrollView = scroll
+            return scroll
+        }
+
+        func tearDown() {
+            scrollView = nil
+        }
+
+        func apply(snapshot newSnapshot: UDModelPickerSnapshot, selection: String?, width: CGFloat, accent: AccentColor) {
+            let isFirstApply = (snapshot == nil)
+            let snapshotChanged = (snapshot !== newSnapshot)
+            let queryChanged = !isFirstApply && appliedQuery != newSnapshot.query
+            let selectionChanged = appliedSelection != selection
+            let widthChanged = abs(appliedWidth - width) > 0.5
+            let accentChanged = appliedAccent != nil && appliedAccent != accent
+
+            let metrics = newSnapshot.metrics(forWidth: width)
+            snapshot = newSnapshot
+            rowHeights = metrics.heights
+            totalHeight = metrics.total
+            appliedSelection = selection
+            appliedQuery = newSnapshot.query
+            appliedWidth = width
+            appliedAccent = accent
+
+            let defaultHighlight = selection.flatMap { newSnapshot.rowIndexByItemID[$0] != nil ? $0 : nil }
+                ?? newSnapshot.navigableItems.first?.id
+
+            if isFirstApply {
+                highlightedID = defaultHighlight
+            } else if queryChanged {
+                // 搜索时高亮第一条命中，回车就能选；清空搜索回到当前选择（若当前选择不在列表里则落首项）。
+                highlightedID = newSnapshot.isSearching
+                    ? newSnapshot.navigableItems.first?.id
+                    : defaultHighlight
+            } else if snapshotChanged {
+                if let current = highlightedID, newSnapshot.rowIndexByItemID[current] == nil {
+                    highlightedID = newSnapshot.isSearching
+                        ? newSnapshot.navigableItems.first?.id
+                        : defaultHighlight
+                } else if highlightedID == nil {
+                    highlightedID = newSnapshot.isSearching
+                        ? newSnapshot.navigableItems.first?.id
+                        : defaultHighlight
+                }
+            }
+
+            guard let scrollView else { return }
+            scrollView.updateColumnWidth(width)
+            let table = scrollView.tableView
+
+            if isFirstApply || snapshotChanged || widthChanged {
+                table.reloadData()
+            } else if selectionChanged || accentChanged {
+                table.enumerateAvailableRowViews { rowView, index in
+                    guard index >= 0, index < newSnapshot.rows.count else { return }
+                    if let cell = rowView.view(atColumn: 0) as? UDModelPickerNativeCellView {
+                        configure(cell, at: index)
+                        if accentChanged { cell.needsDisplay = true }
+                    }
+                }
+            }
+
+            scrollView.updateOverflowState(totalContentHeight: totalHeight)
+            if queryChanged {
+                if let id = highlightedID, let rowIndex = newSnapshot.rowIndexByItemID[id] {
+                    if newSnapshot.isSearching && rowIndex <= 1 {
+                        scrollView.contentView.scroll(to: .zero)
+                        scrollView.reflectScrolledClipView(scrollView.contentView)
+                    } else {
+                        table.scrollRowToVisible(rowIndex)
+                    }
+                } else if newSnapshot.isSearching {
+                    scrollView.contentView.scroll(to: .zero)
+                    scrollView.reflectScrolledClipView(scrollView.contentView)
+                }
+            } else {
+                performInitialScrollIfNeeded()
+            }
+        }
+
+        private func handleLayoutReady() {
+            guard let scrollView else { return }
+            scrollView.updateOverflowState(totalContentHeight: totalHeight)
+            performInitialScrollIfNeeded()
+        }
+
+        private func performInitialScrollIfNeeded() {
+            guard !didInitialScroll, let scrollView, let snapshot, !snapshot.isSearching,
+                  scrollView.bounds.height > 0.5 else { return }
+            guard totalHeight > scrollView.bounds.height + 0.5 else { return }
+            guard let selection = appliedSelection, let rowIndex = snapshot.rowIndexByItemID[selection] else {
+                return
+            }
+            didInitialScroll = true
+            scrollView.scrollRowToCenter(rowIndex)
+        }
+
+        private func handleHover(row: Int) {
+            guard let snapshot, row >= 0, row < snapshot.rows.count else { return }
+            // 与原行为一致：仅在鼠标移入模型项时更新高亮，离开不清空（保留回车确认目标）。
+            guard case .item(let item) = snapshot.rows[row] else { return }
+            setHighlightedID(item.id)
+        }
+
+        private func handleClick(row: Int) {
+            guard let snapshot, row >= 0, row < snapshot.rows.count else { return }
+            guard case .item(let item) = snapshot.rows[row] else { return }
+            pick(item)
+        }
+
+        private func pick(_ item: UDModelPickerItem) {
+            onSelect(item)
+            dismiss()
+        }
+
+        func handleKey(_ key: UDModelPickerKeyMonitor.Key) -> Bool {
+            guard let snapshot else { return false }
+            let items = snapshot.navigableItems
+            switch key {
+            case .up, .down:
+                guard !items.isEmpty else { return true }
+                let current = highlightedID.flatMap { snapshot.navigableIndexByItemID[$0] }
+                let next: Int
+                switch (key, current) {
+                case (.up, let i?):   next = max(i - 1, 0)
+                case (.down, let i?): next = min(i + 1, items.count - 1)
+                case (.up, nil):      next = items.count - 1
+                default:              next = 0
+                }
+                let nextItem = items[next]
+                setHighlightedID(nextItem.id)
+                if let rowIndex = snapshot.rowIndexByItemID[nextItem.id] {
+                    scrollView?.tableView.scrollRowToVisible(rowIndex)
+                }
+                return true
+            case .enter:
+                guard let id = highlightedID, let navIdx = snapshot.navigableIndexByItemID[id] else { return false }
+                pick(items[navIdx])
+                return true
+            }
+        }
+
+        private func setHighlightedID(_ id: String?) {
+            guard highlightedID != id else { return }
+            let oldID = highlightedID
+            highlightedID = id
+            guard let snapshot, let table = scrollView?.tableView else { return }
+            if let oldID, let oldRow = snapshot.rowIndexByItemID[oldID],
+               let cell = table.view(atColumn: 0, row: oldRow, makeIfNecessary: false) as? UDModelPickerNativeCellView {
+                cell.setHighlighted(false)
+            }
+            if let id, let newRow = snapshot.rowIndexByItemID[id],
+               let cell = table.view(atColumn: 0, row: newRow, makeIfNecessary: false) as? UDModelPickerNativeCellView {
+                cell.setHighlighted(true)
+            }
+        }
+
+        private func configure(_ cell: UDModelPickerNativeCellView, at row: Int) {
+            guard let snapshot, row < snapshot.rows.count else { return }
+            let entry = snapshot.rows[row]
+            switch entry {
+            case .item(let item):
+                cell.configure(row: entry, selected: item.id == appliedSelection, highlighted: item.id == highlightedID)
+                cell.onPress = { [weak self] in self?.pick(item) }
+            case .groupHeader, .empty:
+                cell.configure(row: entry, selected: false, highlighted: false)
+                cell.onPress = nil
+            }
+        }
+
+        // MARK: NSTableViewDataSource / NSTableViewDelegate
+
+        func numberOfRows(in tableView: NSTableView) -> Int {
+            snapshot?.rows.count ?? 0
+        }
+
+        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+            row < rowHeights.count ? rowHeights[row] : UDModelPickerLayout.itemRowHeight
+        }
+
+        func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            UDPanelNativeRowView.dequeue(in: tableView, owner: self)
+        }
+
+        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+            let cell = (tableView.makeView(withIdentifier: Self.cellID, owner: self) as? UDModelPickerNativeCellView)
+                ?? {
+                    let view = UDModelPickerNativeCellView()
+                    view.identifier = Self.cellID
+                    return view
+                }()
+            configure(cell, at: row)
+            return cell
+        }
+    }
+}
+
+/// 模型选择器列表的自绘单元格（分组头 / 模型项 / 空状态共用，按需 `needsDisplay`）。
+final class UDModelPickerNativeCellView: UDPanelNativeCellView {
+    private var row: UDModelPickerNativeRow?
+    private var selected = false
+    private var highlighted = false
+    var onPress: (() -> Void)?
+
+    func configure(row: UDModelPickerNativeRow, selected: Bool, highlighted: Bool) {
+        if self.row == row && self.selected == selected {
+            setHighlighted(highlighted)
+            return
+        }
+        self.row = row
+        self.selected = selected
+        self.highlighted = highlighted
+        refreshAccessibilityAndTooltip()
+        needsDisplay = true
+    }
+
+    func setHighlighted(_ value: Bool) {
+        guard highlighted != value else { return }
+        highlighted = value
+        needsDisplay = true
+    }
+
+    private func refreshAccessibilityAndTooltip() {
+        guard let row else {
+            setAccessibilityElement(false)
+            toolTip = nil
+            return
+        }
+        switch row {
+        case .item(let item):
+            let name = item.detail.map { "\(item.title), \($0)" } ?? item.title
+            setAccessibilityElement(true)
+            setAccessibilityRole(.button)
+            setAccessibilityLabel(name)
+            // 与 `.udHelp(item.title, accessibilityName: name)` 保持一致：名字和提示相同时清空 AXHelp。
+            setAccessibilityHelp(name == item.title ? "" : item.title)
+            setAccessibilitySelected(selected)
+            setAccessibilityEnabled(true)
+            toolTip = item.title
+        case .groupHeader(let header):
+            var parts = [header.title]
+            if header.isLoading { parts.append(UDModelPickerLayout.loadingText) }
+            if let error = header.errorMessage { parts.append(error) }
+            else if header.showsEmptyPlaceholder { parts.append(UDModelPickerLayout.emptyModelsText) }
+            setAccessibilityElement(true)
+            setAccessibilityRole(.staticText)
+            setAccessibilityLabel(parts.joined(separator: ", "))
+            setAccessibilityHelp("")
+            setAccessibilitySelected(false)
+            setAccessibilityEnabled(true)
+            toolTip = header.errorMessage
+        case .empty(let message):
+            setAccessibilityElement(true)
+            setAccessibilityRole(.staticText)
+            setAccessibilityLabel(message)
+            setAccessibilityHelp("")
+            setAccessibilitySelected(false)
+            setAccessibilityEnabled(true)
+            toolTip = nil
+        }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let onPress else { return false }
+        onPress()
+        return true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let row else { return }
+        switch row {
+        case .item(let item):
+            drawItem(item)
+        case .groupHeader(let header):
+            drawGroupHeader(header)
+        case .empty(let message):
+            drawEmpty(message)
+        }
+    }
+
+    private func drawItem(_ item: UDModelPickerItem) {
+        if selected {
+            NSColor(UD.rowSelected).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: UD.Radius.sm, yRadius: UD.Radius.sm).fill()
+        } else if highlighted {
+            UDPanelNativeStyle.hoverBackground.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: UD.Radius.sm, yRadius: UD.Radius.sm).fill()
+        }
+
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        let textAlignment: NSTextAlignment = isRTL ? .right : .left
+        let midY = bounds.midY
+        let leadingInset = UDModelPickerLayout.horizontalPadding
+        var trailingInset = UDModelPickerLayout.horizontalPadding
+
+        func rectX(leading offset: CGFloat, width w: CGFloat) -> CGFloat {
+            isRTL ? bounds.width - offset - w : offset
+        }
+        func rectX(trailing offset: CGFloat, width w: CGFloat) -> CGFloat {
+            isRTL ? offset : bounds.width - offset - w
+        }
+
+        if selected {
+            let cw = UDModelPickerLayout.checkmarkWidth
+            let cx = rectX(trailing: trailingInset, width: cw)
+            UDPanelNativeStyle.drawSymbol(
+                "checkmark",
+                pointSize: 11,
+                weight: .semibold,
+                color: NSColor(UD.accentInk),
+                center: NSPoint(x: cx + cw / 2, y: midY)
+            )
+            trailingInset += cw + UDModelPickerLayout.itemSpacing
+        }
+
+        if let detail = item.detail, !detail.isEmpty {
+            let dw = UDPanelNativeStyle.textWidth(detail, font: UDPanelNativeStyle.detailFont)
+            let clampedDW = min(dw, max(0, (bounds.width - leadingInset - trailingInset) * 0.5))
+            UDPanelNativeStyle.drawSingleLine(
+                detail,
+                font: UDPanelNativeStyle.detailFont,
+                color: NSColor(UD.text4),
+                x: rectX(trailing: trailingInset, width: clampedDW),
+                width: clampedDW,
+                centerY: midY,
+                alignment: isRTL ? .left : .right
+            )
+            trailingInset += clampedDW + UDModelPickerLayout.itemSpacing
+        }
+
+        let titleWidth = max(0, bounds.width - leadingInset - trailingInset)
+        let titleColor = NSColor(selected ? UD.accentInk : UD.text2)
+        UDPanelNativeStyle.drawSingleLine(
+            item.title,
+            font: UDPanelNativeStyle.labelFont,
+            color: titleColor,
+            x: rectX(leading: leadingInset, width: titleWidth),
+            width: titleWidth,
+            centerY: midY,
+            alignment: textAlignment,
+            lineBreakMode: .byTruncatingMiddle
+        )
+    }
+
+    private func drawGroupHeader(_ header: UDModelPickerGroupHeaderData) {
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        let textAlignment: NSTextAlignment = isRTL ? .right : .left
+        let leadingInset = UDModelPickerLayout.horizontalPadding
+        let titleLineH = UDPanelNativeStyle.groupTitleLineHeight
+        let titleCenterY = UDModelPickerLayout.headerTopPadding + titleLineH / 2
+        var trailingInset = UDModelPickerLayout.horizontalPadding
+
+        func rectX(leading offset: CGFloat, width w: CGFloat) -> CGFloat {
+            isRTL ? bounds.width - offset - w : offset
+        }
+        func rectX(trailing offset: CGFloat, width w: CGFloat) -> CGFloat {
+            isRTL ? offset : bounds.width - offset - w
+        }
+
+        if header.isLoading {
+            let lw = UDModelPickerLayout.loadingTextWidth
+            UDPanelNativeStyle.drawSingleLine(
+                UDModelPickerLayout.loadingText,
+                font: UDPanelNativeStyle.loadingFont,
+                color: NSColor(UD.text4),
+                x: rectX(trailing: trailingInset, width: lw),
+                width: lw,
+                centerY: titleCenterY,
+                alignment: isRTL ? .left : .right
+            )
+            trailingInset += lw + UDModelPickerLayout.headerTitleSpacing
+        }
+
+        let titleWidth = max(0, bounds.width - leadingInset - trailingInset)
+        UDPanelNativeStyle.drawSingleLine(
+            header.title,
+            font: UDPanelNativeStyle.groupTitleFont,
+            color: NSColor(UD.text4),
+            x: rectX(leading: leadingInset, width: titleWidth),
+            width: titleWidth,
+            centerY: titleCenterY,
+            alignment: textAlignment
+        )
+
+        let secondY = UDModelPickerLayout.headerTopPadding + titleLineH + UDModelPickerLayout.headerLineSpacing
+        let fullWidth = max(0, bounds.width - UDModelPickerLayout.horizontalPadding * 2)
+        if let errorMessage = header.errorMessage {
+            let availH = max(0, bounds.height - secondY - UDModelPickerLayout.headerBottomPadding)
+            UDPanelNativeStyle.drawWrapped(
+                errorMessage,
+                font: UDPanelNativeStyle.detailFont,
+                color: NSColor(UD.danger),
+                rect: NSRect(x: leadingInset, y: secondY, width: fullWidth, height: availH),
+                alignment: textAlignment
+            )
+        } else if header.showsEmptyPlaceholder {
+            UDPanelNativeStyle.drawSingleLine(
+                UDModelPickerLayout.emptyModelsText,
+                font: UDPanelNativeStyle.detailFont,
+                color: NSColor(UD.text4),
+                x: leadingInset,
+                width: fullWidth,
+                centerY: secondY + UDPanelNativeStyle.detailLineHeight / 2,
+                alignment: textAlignment
+            )
+        }
+    }
+
+    private func drawEmpty(_ message: String) {
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        let x = UDModelPickerLayout.horizontalPadding
+        let y = UDModelPickerLayout.emptyVerticalPadding
+        UDPanelNativeStyle.drawWrapped(
+            message,
+            font: UDPanelNativeStyle.emptyFont,
+            color: NSColor(UD.text3),
+            rect: NSRect(
+                x: x,
+                y: y,
+                width: max(0, bounds.width - x * 2),
+                height: max(0, bounds.height - y * 2)
+            ),
+            alignment: isRTL ? .right : .left
+        )
     }
 }
 

@@ -301,9 +301,11 @@ public struct UDComposerGhostIconStyle: ButtonStyle {
         @State private var hovering = false
 
         var body: some View {
+            let fg = hovering ? UD.text : UD.text3
             configuration.label
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(hovering ? UD.text : UD.text3)
+                .foregroundStyle(fg)
+                .environment(\.udIconForegroundColor, fg)
                 .frame(width: UDAgentComposerLayout.controlHeight,
                        height: UDAgentComposerLayout.controlHeight)
                 .background {

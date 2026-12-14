@@ -62,6 +62,17 @@ extension UPaneGroupGeometry {
             trailing: paneRect.maxX >= areaSize.width - epsilon ? inset : 0)
     }
 
+    /// 按纯拓扑外缘算凹槽内缩：不依赖具体 `paneRect` / `areaSize`，拖分隔条改 `fraction`
+    /// 与改窗口大小都不会使组外壳与内容偏移量失效。
+    static func wellInsets(outerEdges: UPaneOuterEdges, stripHeight: CGFloat) -> EdgeInsets {
+        let inset = UPaneWellMetrics.inset
+        return EdgeInsets(
+            top: stripHeight > 0 ? stripHeight : (outerEdges.top ? inset : 0),
+            leading: outerEdges.leading ? inset : 0,
+            bottom: outerEdges.bottom ? inset : 0,
+            trailing: outerEdges.trailing ? inset : 0)
+    }
+
     static func rect(_ paneRect: CGRect, insetBy e: EdgeInsets) -> CGRect {
         CGRect(x: paneRect.minX + e.leading,
                y: paneRect.minY + e.top,
@@ -78,8 +89,7 @@ extension UPaneGroupGeometry {
 /// 代码编辑器），圆角裁剪会给它们挂遮罩层，终端每帧重绘都要多走一遍离屏合成。四个
 /// 角上各画一小块卡面色（矩形减圆角矩形）效果一样，而且是静态图元，只在尺寸变化时重画。
 struct UPaneWellChrome<Payload>: View {
-    let groupID: UUID
-    let model: UPaneGroupsModel<Payload>
+    let groupBox: UPaneGroupBox<Payload>
     let showsRings: Bool
     let showsActiveRing: Bool
 
@@ -93,7 +103,7 @@ struct UPaneWellChrome<Payload>: View {
                     .strokeBorder(UPaneWellMetrics.paneRing, lineWidth: 1)
             }
             if showsActiveRing {
-                UPaneWellFocusRing(groupID: groupID, model: model)
+                UPaneWellFocusRing(groupBox: groupBox)
             }
         }
         .allowsHitTesting(false)
@@ -101,13 +111,13 @@ struct UPaneWellChrome<Payload>: View {
     }
 }
 
-/// 活动组凹槽的 1.5pt accent 外框。独立的薄视图：唯一读 `activeGroupID` 的地方。
+/// 活动组凹槽的 1.5pt accent 外框。独立的薄视图：只观察本组的 `isActiveGroup`，
+/// 切活动组只重画失焦与得焦两格，第三格不动。
 private struct UPaneWellFocusRing<Payload>: View {
-    let groupID: UUID
-    let model: UPaneGroupsModel<Payload>
+    let groupBox: UPaneGroupBox<Payload>
 
     var body: some View {
-        let isActive = model.resolvedActiveGroupID == groupID
+        let isActive = groupBox.isActiveGroup
         RoundedRectangle(cornerRadius: UPaneWellMetrics.radius, style: .continuous)
             .strokeBorder(isActive ? UD.accent : Color.clear, lineWidth: 1.5)
     }

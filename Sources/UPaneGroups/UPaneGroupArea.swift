@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import os
 import SwiftUI
 import UAppKitBridge
 import UDesignKit
@@ -61,6 +62,8 @@ public struct UPaneGroupArea<Payload, Content: View, EmptyGroup: View, StripAcce
 
     /// 本区域的拖拽会话状态，所有组共享一份。外面注入了共享实例（`uPaneSharedDragState`）时用那一份。
     @State private var ownDragState = UPaneDragState()
+    /// 布局阶段回写的各分隔条可用轴长（无观察），拖动起点直接读取。
+    @State private var layoutMetrics = UPaneLayoutMetrics()
     @Environment(\.uPaneSharedDragState) private var sharedDragState
     private var dragState: UPaneDragState { sharedDragState ?? ownDragState }
     /// 组标签条画不画（`.uPaneGroupTabStrip(_:)` 注入，默认画）。
@@ -145,125 +148,269 @@ public struct UPaneGroupArea<Payload, Content: View, EmptyGroup: View, StripAcce
     private var contentTopInset: CGFloat { tabStripVisibility == .hidden ? 0 : stripHeight }
 
     public var body: some View {
-        GeometryReader { geo in
-            let layout = model.root.frames(in: CGRect(origin: .zero, size: geo.size))
-            let wells = drawsWells
-            ZStack(alignment: .topLeading) {
-                ForEach(layout.panes, id: \.paneID) { pane in
-                    UPaneGroupChrome(
-                        model: model, dragState: dragState, groupID: pane.paneID,
-                        dragType: dragType, foreignDropTypes: foreignDropTypes,
-                        stripHeight: stripHeight,
-                        showsTabStrip: tabStripVisibility == .visible,
-                        style: style,
-                        bodyInsets: bodyInsets(for: pane.rect, areaSize: geo.size),
-                        showsSplitButton: showsSplitButton,
-                        splitButtonDirection: splitButtonDirection,
-                        splitButtonIcon: splitButtonIcon,
-                        descriptor: descriptor, emptyGroup: emptyGroup,
-                        onRequestClose: onRequestClose,
-                        stripAccessory: stripAccessory, tabMenu: tabMenu,
-                        onForeignDrop: onForeignDrop,
-                        onActiveTabChanged: onActiveTabChanged)
-                        .frame(width: pane.rect.width, height: pane.rect.height)
-                        .offset(x: pane.rect.minX, y: pane.rect.minY)
+        let topology = model.layoutTopology
+        let wells = drawsWells
+        let multi = topology.paneIDs.count > 1
+        let mounted = mountedTabs(in: topology)
+
+        UPaneLayoutContainer(
+            model: model,
+            stripHeight: contentTopInset,
+            drawsWells: wells,
+            layoutMetrics: layoutMetrics
+        ) {
+            ForEach(topology.paneIDs, id: \.self) { paneID in
+                UPaneGroupChrome(
+                    model: model,
+                    groupBox: model.groupBox(for: paneID),
+                    dragState: dragState,
+                    groupID: paneID,
+                    dragType: dragType,
+                    foreignDropTypes: foreignDropTypes,
+                    stripHeight: stripHeight,
+                    showsTabStrip: tabStripVisibility == .visible,
+                    style: style,
+                    bodyInsets: bodyInsets(for: topology.outerEdgesByPaneID[paneID] ?? .all),
+                    showsSplitButton: showsSplitButton,
+                    splitButtonDirection: splitButtonDirection,
+                    splitButtonIcon: splitButtonIcon,
+                    descriptor: descriptor,
+                    emptyGroup: emptyGroup,
+                    onRequestClose: onRequestClose,
+                    stripAccessory: stripAccessory,
+                    tabMenu: tabMenu,
+                    onForeignDrop: onForeignDrop,
+                    onActiveTabChanged: onActiveTabChanged)
+                    .layoutValue(key: UPaneLayoutRoleKey.self, value: .groupChrome(paneID))
+            }
+            ForEach(mounted) { item in
+                UPaneContentHost(
+                    model: model,
+                    groupBox: model.groupBox(for: item.groupID),
+                    dragState: dragState,
+                    item: item,
+                    dragType: dragType,
+                    foreignDropTypes: foreignDropTypes,
+                    content: content,
+                    onForeignDrop: onForeignDrop)
+                    .layoutValue(key: UPaneLayoutRoleKey.self, value: .contentHost(groupID: item.groupID))
+                    .zIndex(item.isFront ? 1 : 0)
+            }
+            if wells {
+                // 凹槽外框（角帽 / 日间窗格轮廓 / 活动组 accent 框）按组画一份，
+                // 盖在面板之上、投放高亮之下。
+                ForEach(topology.paneIDs, id: \.self) { paneID in
+                    UPaneWellChrome(
+                        groupBox: model.groupBox(for: paneID),
+                        showsRings: multi,
+                        showsActiveRing: showsActiveGroupRing && multi)
+                        .layoutValue(key: UPaneLayoutRoleKey.self, value: .wellChrome(paneID))
+                        .zIndex(1.5)
                 }
-                ForEach(mountedTabs(in: layout, areaSize: geo.size)) { item in
-                    UPaneContentHost(
-                        model: model, dragState: dragState, item: item,
-                        dragType: dragType, foreignDropTypes: foreignDropTypes,
-                        content: content, onForeignDrop: onForeignDrop)
-                        .frame(width: item.rect.width, height: item.rect.height)
-                        .offset(x: item.rect.minX, y: item.rect.minY)
-                        .zIndex(item.isFront ? 1 : 0)
-                }
-                if wells {
-                    // 凹槽外框（角帽 / 日间窗格轮廓 / 活动组 accent 框）按组画一份，
-                    // 盖在面板之上、投放高亮之下。
-                    let multi = layout.panes.count > 1
-                    ForEach(layout.panes, id: \.paneID) { pane in
-                        let well = UPaneGroupGeometry.rect(
-                            pane.rect, insetBy: bodyInsets(for: pane.rect, areaSize: geo.size))
-                        UPaneWellChrome(groupID: pane.paneID, model: model,
-                                        showsRings: multi,
-                                        showsActiveRing: showsActiveGroupRing && multi)
-                            .frame(width: well.width, height: well.height)
-                            .offset(x: well.minX, y: well.minY)
-                            .zIndex(1.5)
-                    }
-                } else if showsActiveGroupRing, layout.panes.count > 1 {
-                    ForEach(layout.panes, id: \.paneID) { pane in
-                        PaneFocusRing(groupID: pane.paneID, model: model)
-                            .frame(width: pane.rect.width, height: pane.rect.height)
-                            .offset(x: pane.rect.minX, y: pane.rect.minY)
-                            .zIndex(2)
-                    }
-                }
-                ForEach(layout.panes, id: \.paneID) { pane in
-                    PaneDropOverlay(groupID: pane.paneID, dragState: dragState)
-                        .frame(width: pane.rect.width, height: pane.rect.height)
-                        .offset(x: pane.rect.minX, y: pane.rect.minY)
+            } else if showsActiveGroupRing, multi {
+                ForEach(topology.paneIDs, id: \.self) { paneID in
+                    PaneFocusRing(groupBox: model.groupBox(for: paneID))
+                        .layoutValue(key: UPaneLayoutRoleKey.self, value: .focusRing(paneID))
                         .zIndex(2)
                 }
-                ForEach(layout.splitters, id: \.splitID) { splitter in
-                    UPaneSplitter(
-                        orientation: splitter.direction == .horizontal ? .vertical : .horizontal,
-                        fraction: Binding(
-                            get: { splitter.fraction },
-                            set: { model.setFraction($0, splitID: splitter.splitID) }),
-                        totalLength: splitter.totalLength)
-                        .frame(width: splitter.rect.width, height: splitter.rect.height)
-                        .offset(x: splitter.rect.minX, y: splitter.rect.minY)
-                        .zIndex(3)
-                }
             }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
-            // 组塌缩出树就把它在 `groupBounds` 里那一格删掉：每次分屏都铸新 id，不删的话这张表
-            // 只涨不跌。在这里按树上现有的组整表收，不靠组外壳的 `onDisappear` —— 那个回调
-            // 什么时候发由 SwiftUI 定，可能拖到很久以后。
-            .onChange(of: layout.panes.map(\.paneID)) { _, ids in
-                dragState.pruneGroupBounds(keeping: Set(ids))
+            ForEach(topology.paneIDs, id: \.self) { paneID in
+                PaneDropOverlay(groupID: paneID, dragState: dragState)
+                    .layoutValue(key: UPaneLayoutRoleKey.self, value: .dropOverlay(paneID))
+                    .zIndex(2)
             }
+            ForEach(topology.splitters) { splitter in
+                let splitID = splitter.splitID
+                UPaneAreaSplitter(
+                    orientation: splitter.direction == .horizontal ? .vertical : .horizontal,
+                    fractionBox: model.fractionBox(for: splitID),
+                    readFraction: { [model] in model.currentFraction(for: splitID) },
+                    readTotalLength: { [layoutMetrics] in layoutMetrics.totalLength(for: splitID) },
+                    writeFraction: { [model] in model.setFraction($0, splitID: splitID) })
+                    .layoutValue(key: UPaneLayoutRoleKey.self, value: .splitter(splitID))
+                    .zIndex(3)
+            }
+        }
+        // 组塌缩出树就把它在 `groupBounds` 里那一格删掉：每次分屏都铸新 id，不删的话这张表
+        // 只涨不跌。在这里按树上现有的组整表收，不靠组外壳的 `onDisappear` —— 那个回调
+        // 什么时候发由 SwiftUI 定，可能拖到很久以后。
+        .onChange(of: topology.paneIDs) { _, ids in
+            dragState.pruneGroupBounds(keeping: Set(ids))
         }
         .background(style.areaBackground)
     }
 
     /// 组矩形里正文（面板 / 空态）相对组矩形的内缩。默认只让出标签条；凹槽模式另把
-    /// 贴区域外缘的三边各缩 6pt。
-    private func bodyInsets(for paneRect: CGRect, areaSize: CGSize) -> EdgeInsets {
+    /// 贴区域外缘的三边各缩 6pt。按纯拓扑外缘算，拖分隔条或改窗口尺寸都不会令其变化。
+    private func bodyInsets(for outerEdges: UPaneOuterEdges) -> EdgeInsets {
         guard drawsWells else {
             return EdgeInsets(top: contentTopInset, leading: 0, bottom: 0, trailing: 0)
         }
-        return UPaneGroupGeometry.wellInsets(
-            paneRect: paneRect, areaSize: areaSize, stripHeight: contentTopInset)
+        return UPaneGroupGeometry.wellInsets(outerEdges: outerEdges, stripHeight: contentTopInset)
     }
 
-    /// 该挂载哪些标签的面板，各自配上该占的内容矩形（组矩形去掉标签条）。
-    /// 每个标签只出现一次、身份就是 `tab.id` —— 换组只换 frame。
+    /// 该挂载哪些标签的面板。每个标签只出现一次、身份就是 `tab.id` —— 换组只换 frame。
     /// 挂多少由 `policy.keepAlive` 决定。
-    private func mountedTabs(in layout: LayoutFrames, areaSize: CGSize) -> [MountedTab<Payload>] {
+    private func mountedTabs(in topology: UPaneLayoutTopology) -> [MountedTab<Payload>] {
         let keepAlive = model.policy.keepAlive
         // 只有 `.activeGroupOnly` 需要知道活动组。另外两档不读：body 一读 `activeGroupID`，点进
         // 另一组（什么都没改）就让整个区域 body 重求一遍 —— 重摊几何、重建每个组外壳与面板宿主
         // 的值。面板的活动态由 `ActivePaneGateDriver` 单独观察。
         let activeGroupID = keepAlive == .activeGroupOnly ? model.resolvedActiveGroupID : nil
-        return layout.panes.flatMap { pane -> [MountedTab<Payload>] in
-            guard let group = model.groups[pane.paneID], !group.tabs.isEmpty else { return [] }
-            if keepAlive == .activeGroupOnly && pane.paneID != activeGroupID { return [] }
-            let insets = bodyInsets(for: pane.rect, areaSize: areaSize)
-            let rect = drawsWells
-                ? UPaneGroupGeometry.rect(pane.rect, insetBy: insets)
-                : UPaneGroupGeometry.contentRect(in: pane.rect, stripHeight: contentTopInset)
+        return topology.paneIDs.flatMap { paneID -> [MountedTab<Payload>] in
+            guard let group = model.groups[paneID], !group.tabs.isEmpty else { return [] }
+            if keepAlive == .activeGroupOnly && paneID != activeGroupID { return [] }
+            let insets = bodyInsets(for: topology.outerEdgesByPaneID[paneID] ?? .all)
             // 落点区的分区判定用**整个组**的坐标系，面板内的位置要补回这段偏移。
-            let locationOffset = CGSize(width: rect.minX - pane.rect.minX,
-                                        height: rect.minY - pane.rect.minY)
+            let locationOffset = CGSize(width: insets.leading, height: insets.top)
             return group.tabs.enumerated().compactMap { idx, tab in
                 let isFront = idx == group.activeIndex
                 if keepAlive != .allTabs && !isFront { return nil }
-                return MountedTab(tab: tab, groupID: pane.paneID, rect: rect, isFront: isFront,
+                return MountedTab(tab: tab, groupID: paneID, isFront: isFront,
                                   locationOffset: locationOffset)
             }
         }
+    }
+}
+
+// MARK: - 布局容器（把 `model.root` 观察隔离在自定义 `Layout` 这一层）
+
+/// 布局阶段回写给分隔条的轴长表：无 SwiftUI 观察依赖，线程安全、零每帧字典分配。
+final class UPaneLayoutMetrics: Sendable {
+    private let lengths = OSAllocatedUnfairLock(initialState: [UUID: CGFloat]())
+
+    func update(from splitters: [SplitterFrame]) {
+        lengths.withLock { dict in
+            dict.removeAll(keepingCapacity: true)
+            for s in splitters {
+                dict[s.splitID] = s.totalLength
+            }
+        }
+    }
+
+    func totalLength(for splitID: UUID) -> CGFloat {
+        lengths.withLock { $0[splitID] ?? 0 }
+    }
+}
+
+private enum UPaneLayoutRole: Equatable, Sendable {
+    case groupChrome(UUID)
+    case contentHost(groupID: UUID)
+    case wellChrome(UUID)
+    case focusRing(UUID)
+    case dropOverlay(UUID)
+    case splitter(UUID)
+}
+
+private struct UPaneLayoutRoleKey: LayoutValueKey {
+    static let defaultValue: UPaneLayoutRole? = nil
+}
+
+/// 唯一为几何布局读 `model.root` 的薄容器。`content` 是上层 `UPaneGroupArea` 已建好的值，
+/// `model.setFraction` 仅使这一层失效并重跑 `UPaneTreeLayout.placeSubviews`，不重求任何
+/// 组外壳、面板内容、标签 chip 或分隔条的 `body`。
+private struct UPaneLayoutContainer<Payload, Content: View>: View {
+    let model: UPaneGroupsModel<Payload>
+    let stripHeight: CGFloat
+    let drawsWells: Bool
+    let layoutMetrics: UPaneLayoutMetrics
+    let content: Content
+
+    init(model: UPaneGroupsModel<Payload>,
+         stripHeight: CGFloat,
+         drawsWells: Bool,
+         layoutMetrics: UPaneLayoutMetrics,
+         @ViewBuilder content: () -> Content) {
+        self.model = model
+        self.stripHeight = stripHeight
+        self.drawsWells = drawsWells
+        self.layoutMetrics = layoutMetrics
+        self.content = content()
+    }
+
+    var body: some View {
+        UPaneTreeLayout(
+            root: model.root,
+            stripHeight: stripHeight,
+            drawsWells: drawsWells,
+            layoutMetrics: layoutMetrics
+        ) {
+            content
+        }
+    }
+}
+
+/// 把扁平四层子视图按 `LayoutNode.frames(in:)` 摆进各自矩形的自定义 `Layout`。
+/// 窗口缩放与分隔条实时拖动只跑这里的 `placeSubviews`，完全绕过 SwiftUI 视图 body 重求。
+private struct UPaneTreeLayout: Layout {
+    let root: LayoutNode
+    let stripHeight: CGFloat
+    let drawsWells: Bool
+    let layoutMetrics: UPaneLayoutMetrics
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let localBounds = CGRect(origin: .zero, size: bounds.size)
+        let layout = root.frames(in: localBounds)
+        layoutMetrics.update(from: layout.splitters)
+
+        for subview in subviews {
+            guard let role = subview[UPaneLayoutRoleKey.self] else {
+                subview.place(at: bounds.origin, anchor: .topLeading,
+                              proposal: ProposedViewSize(bounds.size))
+                continue
+            }
+            let targetRect: CGRect?
+            switch role {
+            case .groupChrome(let paneID), .focusRing(let paneID), .dropOverlay(let paneID):
+                targetRect = paneRect(for: paneID, in: layout.panes)
+            case .contentHost(let groupID):
+                targetRect = paneRect(for: groupID, in: layout.panes).map { pane in
+                    if drawsWells {
+                        let insets = UPaneGroupGeometry.wellInsets(
+                            paneRect: pane, areaSize: bounds.size, stripHeight: stripHeight)
+                        return UPaneGroupGeometry.rect(pane, insetBy: insets)
+                    } else {
+                        return UPaneGroupGeometry.contentRect(in: pane, stripHeight: stripHeight)
+                    }
+                }
+            case .wellChrome(let paneID):
+                targetRect = paneRect(for: paneID, in: layout.panes).map { pane in
+                    let insets = UPaneGroupGeometry.wellInsets(
+                        paneRect: pane, areaSize: bounds.size, stripHeight: stripHeight)
+                    return UPaneGroupGeometry.rect(pane, insetBy: insets)
+                }
+            case .splitter(let splitID):
+                targetRect = splitterRect(for: splitID, in: layout.splitters)
+            }
+
+            if let rect = targetRect {
+                subview.place(
+                    at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: rect.width, height: rect.height))
+            } else {
+                subview.place(at: bounds.origin, anchor: .topLeading,
+                              proposal: ProposedViewSize(width: 0, height: 0))
+            }
+        }
+    }
+
+    private func paneRect(for paneID: UUID, in panes: [PaneFrame]) -> CGRect? {
+        for pane in panes where pane.paneID == paneID {
+            return pane.rect
+        }
+        return nil
+    }
+
+    private func splitterRect(for splitID: UUID, in splitters: [SplitterFrame]) -> CGRect? {
+        for splitter in splitters where splitter.splitID == splitID {
+            return splitter.rect
+        }
+        return nil
     }
 }
 
@@ -367,7 +514,6 @@ extension UPaneGroupArea where StripAccessory == EmptyView {
 struct MountedTab<Payload>: Identifiable {
     let tab: UPaneTab<Payload>
     let groupID: UUID
-    let rect: CGRect
     let isFront: Bool
     /// 面板矩形相对组矩形的偏移（投放分区判定换算用）。
     let locationOffset: CGSize
@@ -378,6 +524,7 @@ struct MountedTab<Payload>: Identifiable {
 /// 切标签是纯透明度翻转，不是重建。
 private struct UPaneContentHost<Payload, Content: View>: View {
     let model: UPaneGroupsModel<Payload>
+    let groupBox: UPaneGroupBox<Payload>
     let dragState: UPaneDragState
     let item: MountedTab<Payload>
     let dragType: UTType
@@ -391,7 +538,7 @@ private struct UPaneContentHost<Payload, Content: View>: View {
     var body: some View {
         content(item.tab, item.isFront)
             // `minWidth/minHeight: 0` 不能省：flexible frame 没有下限时会跟着内容的
-            // 最小尺寸撑大，再被外层 `.frame(width:height:)` 居中摆进面板矩形 ——
+            // 最小尺寸撑大，再被外层布局居中摆进面板矩形 ——
             // 内容一宽过面板就两侧一起溢出、盖到相邻编辑组上，而下面的 `.clipped()`
             // 裁的是撑大后的帧，拦不住。
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity,
@@ -403,8 +550,7 @@ private struct UPaneContentHost<Payload, Content: View>: View {
             // 面板内容不动。以前宿主为了 `onChange` 自己读它，每次点进别的组都要把 app 的
             // `content` 对每个已挂载标签再调一遍（`testFocusingAnotherGroupDoesNotReinvokeContent`）。
             .background {
-                ActivePaneGateDriver(model: model, groupID: item.groupID,
-                                     isFront: item.isFront, gate: gate)
+                ActivePaneGateDriver(groupBox: groupBox, isFront: item.isFront, gate: gate)
             }
             // 面板盖在组外壳上面，所以落点区得挂在这里一份（外壳那份只剩标签条与
             // 空组）。位置换算要补上标签条的高度：分区判定用的是**整个组**的坐标系。
@@ -435,16 +581,16 @@ private struct UPaneContentHost<Payload, Content: View>: View {
     }
 }
 
-/// 把「本面板是不是活动面板」写进 `ActivePaneGate`。**唯一**为面板读 `activeGroupID` 的地方：
-/// 切活动组时失效重求的只有这个空视图，面板宿主与 app 的内容都不动。
+/// 把「本面板是不是活动面板」写进 `ActivePaneGate`。**唯一**为面板观察本组活动态的地方：
+/// 后台面板（`isFront == false`）短路不读 `groupBox.isActiveGroup`，切活动组时只有新旧两个
+/// 活动组的前台面板驱动器重求，面板宿主与 app 的内容都不动。
 private struct ActivePaneGateDriver<Payload>: View {
-    let model: UPaneGroupsModel<Payload>
-    let groupID: UUID
+    let groupBox: UPaneGroupBox<Payload>
     let isFront: Bool
     let gate: ActivePaneGate
 
     var body: some View {
-        let isActive = isFront && model.resolvedActiveGroupID == groupID
+        let isActive = isFront && groupBox.isActiveGroup
         Color.clear
             .onChange(of: isActive, initial: true) { _, now in gate.isActive = now }
             .allowsHitTesting(false)
@@ -473,14 +619,12 @@ private struct PaneDropOverlay: View {
 }
 
 /// 活动组的 1.5px accent 焦点框。和 `PaneDropOverlay` 一样是**独立的薄视图**：
-/// 唯一读 `activeGroupID` 来画边框的地方，切活动组时失效重算的就只有它，组本体和
-/// 里面挂着的内容一概不动。
+/// 只观察本组的 `isActiveGroup`，切活动组时只重算失焦与得焦两格，其余组与内容一概不动。
 private struct PaneFocusRing<Payload>: View {
-    let groupID: UUID
-    let model: UPaneGroupsModel<Payload>
+    let groupBox: UPaneGroupBox<Payload>
 
     var body: some View {
-        let isActive = model.resolvedActiveGroupID == groupID
+        let isActive = groupBox.isActiveGroup
         RoundedRectangle(cornerRadius: 6)
             .strokeBorder(isActive ? UD.accent : Color.clear, lineWidth: 1.5)
             .allowsHitTesting(false)
@@ -491,6 +635,7 @@ private struct PaneFocusRing<Payload>: View {
 
 private struct UPaneGroupChrome<Payload, EmptyGroup: View, StripAccessory: View, TabMenu: View>: View {
     let model: UPaneGroupsModel<Payload>
+    let groupBox: UPaneGroupBox<Payload>
     let dragState: UPaneDragState
     let groupID: UUID
     let dragType: UTType
@@ -511,7 +656,7 @@ private struct UPaneGroupChrome<Payload, EmptyGroup: View, StripAccessory: View,
     let onForeignDrop: (_ providers: [NSItemProvider], _ groupID: UUID, _ zone: PaneDropZone) -> Bool
     let onActiveTabChanged: ((UUID) -> Void)?
 
-    private var group: UPaneGroup<Payload>? { model.groups[groupID] }
+    private var group: UPaneGroup<Payload>? { groupBox.group }
 
     private var splitAllowed: Bool {
         guard let cap = model.policy.splitButtonMaxGroups else { return true }
@@ -519,23 +664,25 @@ private struct UPaneGroupChrome<Payload, EmptyGroup: View, StripAccessory: View,
     }
 
     var body: some View {
+        let currentGroup = group
         VStack(spacing: 0) {
-            if showsTabStrip { tabStrip }
+            if showsTabStrip { tabStrip(currentGroup) }
             // 内容由区域的扁平面板层画（见 `UPaneGroupArea.mountedTabs`），
             // 这里只剩空组占位和底色。
             Group {
-                if group?.tabs.isEmpty ?? true {
+                if currentGroup?.tabs.isEmpty ?? true {
                     emptyGroup(groupID)
                 } else {
                     Color.clear
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .padding(.top, showsTabStrip ? 0 : bodyInsets.top)
             .padding(.leading, bodyInsets.leading)
             .padding(.trailing, bodyInsets.trailing)
             .padding(.bottom, bodyInsets.bottom)
         }
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .background(style.areaBackground)
         // 把本组当前尺寸实时写进共享拖拽状态，供投放代理的分区判定读取。
         // 不能让 delegate 捕获尺寸 —— 窗口 resize 后会变旧，见 `groupBounds`。
@@ -557,7 +704,7 @@ private struct UPaneGroupChrome<Payload, EmptyGroup: View, StripAccessory: View,
         // 按**前台标签的 id** 判「切了前台标签」，不按下标：关掉不是最后一枚的前台标签、预览标签
         // 原地顶替、把下标 0 的标签拖去别的组，前台都换了人而下标没变。反过来，拖着前台标签在
         // 本组里换位置只改下标、前台还是它，也不该当成切标签。
-        .onChange(of: group?.activeTab?.id) { _, _ in
+        .onChange(of: currentGroup?.activeTab?.id) { _, _ in
             if model.policy.releasesHiddenEditorFocusOnTabSwitch {
                 UPaneFocusRelease.releaseHiddenEditorFocus()
             }
@@ -568,8 +715,8 @@ private struct UPaneGroupChrome<Payload, EmptyGroup: View, StripAccessory: View,
     /// 标签条整条挂一个只做重排的落点区（见 `UPaneTabStripDropDelegate`）。chip
     /// 自己的重排代理在里层，先命中；落在 chip 之外的位置由它接住，不再漏给外层
     /// 组外壳的 5 分区判定。
-    private var tabStrip: some View {
-        tabStripContent
+    private func tabStrip(_ currentGroup: UPaneGroup<Payload>?) -> some View {
+        tabStripContent(currentGroup)
             .contentShape(Rectangle())
             .appKitDrop(of: [dragType], delegate: UPaneTabStripDropDelegate(
                 groupID: groupID,
@@ -584,19 +731,20 @@ private struct UPaneGroupChrome<Payload, EmptyGroup: View, StripAccessory: View,
     }
 
     @ViewBuilder
-    private var tabStripContent: some View {
+    private func tabStripContent(_ currentGroup: UPaneGroup<Payload>?) -> some View {
         switch style.kind {
-        case .classic: classicTabStrip
-        case .card: cardTabStrip
+        case .classic: classicTabStrip(currentGroup)
+        case .card: cardTabStrip(currentGroup)
         }
     }
 
-    private func chip(index idx: Int, tab: UPaneTab<Payload>) -> some View {
-        UPaneTabChip(
+    private func chip(index idx: Int, tab: UPaneTab<Payload>, isFront: Bool) -> some View {
+        UPaneGroupTabChip(
+            groupBox: groupBox,
+            isFront: isFront,
             tabID: tab.id,
             isTransient: tab.isTransient,
             customTitle: tab.customTitle,
-            activity: model.tabActivity(groupID: groupID, index: idx),
             descriptor: { descriptor(tab) },
             tabMenu: { tabMenu(tab) },
             dragState: dragState,
@@ -612,22 +760,23 @@ private struct UPaneGroupChrome<Payload, EmptyGroup: View, StripAccessory: View,
     }
 
     /// 标签条上的一排 chip。拖动排序时按落位实时重排（见 `UPaneTabRow`）。
-    private func tabRow(spacing: CGFloat) -> some View {
-        let tabs = group?.tabs ?? []
+    private func tabRow(currentGroup: UPaneGroup<Payload>?, spacing: CGFloat) -> some View {
+        let tabs = currentGroup?.tabs ?? []
+        let activeIndex = currentGroup?.activeIndex ?? -1
         return UPaneTabRow(tabIDs: tabs.map(\.id), groupID: groupID, dragState: dragState,
                            spacing: spacing) { id in
             if let idx = tabs.firstIndex(where: { $0.id == id }) {
-                chip(index: idx, tab: tabs[idx])
+                chip(index: idx, tab: tabs[idx], isFront: idx == activeIndex)
             }
         }
     }
 
     /// `.card`：标签条透出卡面；胶囊之间 2pt，左右内边距 8，右侧按钮 26×26 无竖线。
     /// 默认无底线，`stripDivider` 打开时在条内底部画 1pt 线（含在 `stripHeight` 里）。
-    private var cardTabStrip: some View {
+    private func cardTabStrip(_ currentGroup: UPaneGroup<Payload>?) -> some View {
         HStack(spacing: 2) {
             ScrollView(.horizontal) {
-                tabRow(spacing: 2)
+                tabRow(currentGroup: currentGroup, spacing: 2)
                     .frame(height: stripHeight)
             }
             .scrollIndicators(.hidden)
@@ -635,7 +784,7 @@ private struct UPaneGroupChrome<Payload, EmptyGroup: View, StripAccessory: View,
 
             stripAccessory(groupID)
 
-            if (group?.tabs.isEmpty ?? true), model.groupCount > 1 {
+            if (currentGroup?.tabs.isEmpty ?? true), model.groupCount > 1 {
                 UPaneCardStripButton(accessibilityLabel: String(localized: "关闭空分组", bundle: ModuleBundle.bundle,
                                                                 comment: "标签条右侧图标钮的辅助功能名字：收掉这个没有标签的分屏分组"),
                                      help: String(localized: "关闭这个空分组（⌘W）", bundle: ModuleBundle.bundle),
@@ -663,10 +812,10 @@ private struct UPaneGroupChrome<Payload, EmptyGroup: View, StripAccessory: View,
         }
     }
 
-    private var classicTabStrip: some View {
+    private func classicTabStrip(_ currentGroup: UPaneGroup<Payload>?) -> some View {
         HStack(spacing: 0) {
             ScrollView(.horizontal) {
-                tabRow(spacing: 0)
+                tabRow(currentGroup: currentGroup, spacing: 0)
             }
             .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -675,7 +824,7 @@ private struct UPaneGroupChrome<Payload, EmptyGroup: View, StripAccessory: View,
 
             // 空组（分屏按钮开出来的）没有标签可关 —— 给它一个显式的关闭入口，
             // 否则唯一的出路是拖个标签进来再关掉。
-            if (group?.tabs.isEmpty ?? true), model.groupCount > 1 {
+            if (currentGroup?.tabs.isEmpty ?? true), model.groupCount > 1 {
                 Rectangle().fill(UD.border).frame(width: 1)
                 Button { model.closeEmptyGroup(groupID: groupID) } label: {
                     Image(systemName: "xmark")
@@ -721,6 +870,51 @@ private struct UPaneGroupChrome<Payload, EmptyGroup: View, StripAccessory: View,
             let size = dragState.groupBounds[groupID]?.size ?? .zero
             return size.width >= size.height ? .horizontal : .vertical
         }
+    }
+}
+
+/// 隔离组级焦点的标签包装：后台标签（`isFront == false`）短路不读 `groupBox.isActiveGroup`，
+/// 切活动组时只有新旧两个组的前台 chip 重求，整排 `UPaneTabRow`、后台 chip 与第三组都不受牵连。
+private struct UPaneGroupTabChip<Payload, TabMenu: View>: View {
+    let groupBox: UPaneGroupBox<Payload>
+    let isFront: Bool
+    let tabID: UUID
+    let isTransient: Bool
+    let customTitle: String?
+    let descriptor: () -> UPaneTabDescriptor
+    let tabMenu: () -> TabMenu
+    let dragState: UPaneDragState
+    let dragType: UTType
+    let groupID: UUID
+    let stripHeight: CGFloat
+    let style: UPaneGroupStyle
+    let onActivate: () -> Void
+    let onClose: () -> Void
+    let tabs: @MainActor () -> [UUID]
+    let onReorder: @MainActor @Sendable (_ source: UUID, _ target: UUID) -> Void
+    let onCommit: @MainActor @Sendable (_ source: UUID, _ slot: UPaneReorderSlot) -> Void
+
+    var body: some View {
+        let activity: UPaneTabActivity = isFront
+            ? (groupBox.isActiveGroup ? .active : .frontUnfocused)
+            : .inactive
+        UPaneTabChip(
+            tabID: tabID,
+            isTransient: isTransient,
+            customTitle: customTitle,
+            activity: activity,
+            descriptor: descriptor,
+            tabMenu: tabMenu,
+            dragState: dragState,
+            dragType: dragType,
+            groupID: groupID,
+            stripHeight: stripHeight,
+            style: style,
+            onActivate: onActivate,
+            onClose: onClose,
+            tabs: tabs,
+            onReorder: onReorder,
+            onCommit: onCommit)
     }
 }
 

@@ -11,7 +11,11 @@ public extension View {
     /// / `UDTextArea` / `UDSearchField` 早就在内部挂了这个监听，本修饰符把同一套
     /// 逻辑开放给外面自绘的输入框（数据表设计器的单元格输入就是一例）。
     func udDismissFocusOnOutsideClick(_ isFocused: FocusState<Bool>.Binding) -> some View {
-        overlay { UDInputFocusDismissMonitor(isFocused: isFocused) }
+        overlay {
+            if isFocused.wrappedValue {
+                UDInputFocusDismissMonitor(isFocused: isFocused)
+            }
+        }
     }
 }
 
@@ -40,6 +44,11 @@ struct UDInputFocusDismissMonitor: NSViewRepresentable {
         nsView.isFocused = isFocused.wrappedValue
         nsView.onDismiss = { isFocused.wrappedValue = false }
         nsView.updateMonitor()
+    }
+
+    static func dismantleNSView(_ nsView: MonitorView, coordinator: ()) {
+        nsView.isFocused = false
+        nsView.removeMonitor()
     }
 
     final class MonitorView: NSView {
@@ -114,7 +123,7 @@ struct UDInputFocusDismissMonitor: NSViewRepresentable {
             return responder
         }
 
-        private nonisolated func removeMonitor() {
+        nonisolated func removeMonitor() {
             if let monitor {
                 NSEvent.removeMonitor(monitor)
                 self.monitor = nil
