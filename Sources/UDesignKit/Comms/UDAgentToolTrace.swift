@@ -131,7 +131,7 @@ public struct UDAgentToolTrace: View {
         case .running:
             ProgressView().controlSize(.mini)
         case .done:
-            Image(systemName: "wrench.and.screwdriver").font(.system(size: 10)).foregroundStyle(UD.info)
+            Image(systemName: "wrench.and.screwdriver").font(.system(size: 10)).foregroundStyle(UD.accentInk)
         case .failed:
             Image(systemName: "exclamationmark.triangle").font(.system(size: 10)).foregroundStyle(UD.danger)
         }

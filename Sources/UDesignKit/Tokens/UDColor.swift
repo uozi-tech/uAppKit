@@ -165,6 +165,11 @@ public enum UD {
         let rowSelected: Color
         /// 可拖分隔线的悬停 / 拖动态（见 `UD.accentDivider`）。
         let divider: Color
+        /// 状态描边（见 `UD.accentLine`）。
+        let line: Color
+        /// 主操作按钮的底与字（见 `UD.actionFill`）。
+        let action: Color, actionHover: Color, actionPressed: Color, actionDisabled: Color
+        let actionInk: Color
 
         init(_ a: AccentColor) {
             accent  = UD.dyn(a.accentSpec(dark: true),  a.accentSpec(dark: false))
@@ -172,19 +177,33 @@ public enum UD {
             ink     = UD.dyn(a.inkSpec(dark: true),     a.inkSpec(dark: false))
             soft    = UD.dyn(a.softSpec(dark: true),    a.softSpec(dark: false))
             pressed = UD.dyn(a.pressedSpec(dark: true), a.pressedSpec(dark: false))
-            func tinted(_ spec: (Bool) -> UD.ColorSpec, _ alpha: CGFloat) -> Color {
-                UD.dyn(spec(true).withAlpha(alpha), spec(false).withAlpha(alpha))
+            let neutral = a.isNeutralInDark
+            /// `neutralDark`：暗夜不染色的强调色（蓝）改用的白叠加。
+            func tinted(_ spec: (Bool) -> UD.ColorSpec, _ alpha: CGFloat, neutralDark: CGFloat) -> Color {
+                UD.dyn(neutral ? .white(neutralDark) : spec(true).withAlpha(alpha), spec(false).withAlpha(alpha))
             }
-            // v2「填充即边界」accent tint 阶（两主题通用）：选中 / 主操作底 14% · 禁用底 7%；
+            // v2「填充即边界」accent tint 阶（两主题通用）：选中 / 强调底 14% · 禁用底 7%；
             // hover 取 hover 色 22%、按下取 pressed 色 19%（调色板 base · hover · pressed 逐级变亮）。
-            tint = tinted(a.accentSpec, 0.14)
-            tintHover = tinted(a.hoverSpec, 0.22)
-            tintPressed = tinted(a.pressedSpec, 0.19)
-            tintDisabled = tinted(a.accentSpec, 0.07)
+            // 暗夜的蓝换成白叠加，默认档 12% 要比普通悬停（`panelHover` 白 8%）亮，选中与悬停才分得出。
+            tint = tinted(a.accentSpec, 0.14, neutralDark: 0.12)
+            tintHover = tinted(a.hoverSpec, 0.22, neutralDark: 0.17)
+            tintPressed = tinted(a.pressedSpec, 0.19, neutralDark: 0.21)
+            tintDisabled = tinted(a.accentSpec, 0.07, neutralDark: 0.05)
             // 选中行底：深 20% / 日 12%（2026-11-17 深色由 14% 提到 20%：14% 在深底上与面几乎分不出）。
-            rowSelected = UD.dyn(a.accentSpec(dark: true).withAlpha(0.20),
+            rowSelected = UD.dyn(neutral ? .white(0.14) : a.accentSpec(dark: true).withAlpha(0.20),
                                  a.accentSpec(dark: false).withAlpha(0.12))
-            divider = tinted(a.accentSpec, 0.5)
+            divider = tinted(a.accentSpec, 0.5, neutralDark: 0.35)
+            line = UD.dyn(neutral ? .white(0.50) : a.accentSpec(dark: true), a.accentSpec(dark: false))
+
+            // 主操作：暗夜的蓝是实心底白字；其余（日间、别的强调色）仍是淡底 + 同色字。
+            func actionColor(_ solid: UD.ColorSpec, _ spec: (Bool) -> UD.ColorSpec, _ alpha: CGFloat) -> Color {
+                UD.dyn(neutral ? solid : spec(true).withAlpha(alpha), spec(false).withAlpha(alpha))
+            }
+            action = actionColor(a.accentSpec(dark: true), a.accentSpec, 0.14)
+            actionHover = actionColor(a.hoverSpec(dark: true), a.hoverSpec, 0.22)
+            actionPressed = actionColor(a.pressedSpec(dark: true), a.pressedSpec, 0.19)
+            actionDisabled = actionColor(a.accentSpec(dark: true).withAlpha(0.35), a.accentSpec, 0.07)
+            actionInk = UD.dyn(neutral ? .hex(0xFFFFFF) : a.inkSpec(dark: true), a.inkSpec(dark: false))
         }
     }
 
@@ -206,6 +225,14 @@ public enum UD {
         accentPalette(for: AccentState.shared.selected)
     }
 
+    // 怎么选（暗夜下选了蓝色时，这几个的差别才看得出来，见 `AccentColor` 的说明）：
+    // - 文字、图标、状态点、进度：`accentInk`；
+    // - 选中 / 强调的淡底：`accentSoft` / `accentTint` / `rowSelected`，上面配 `accentInk`；
+    // - 聚焦、选中、拖放的描边：`accentLine`；
+    // - 主操作按钮：`actionFill*` + `actionInk`；
+    // - `accent` / `accentHover` / `accentPressed` **只当实心底**，上面的文字图标用白色。
+
+    /// 实心强调底（开关、勾选框、发送按钮）。上面只放白色文字图标；别拿它当文字色，用 `accentInk`。
     @MainActor public static var accent: Color { accentPalette.accent }
     @MainActor public static var accentHover: Color { accentPalette.hover }
     @MainActor public static var accentInk: Color { accentPalette.ink }
@@ -221,6 +248,17 @@ public enum UD {
     /// 竖贯整窗太抢眼）。UPaneGroups 的分隔线和各 App 的列宽分隔线都用它，改颜色只改这里。
     @MainActor public static var accentDivider: Color { accentPalette.divider }
 
+    /// 状态描边：输入框聚焦、选中框、拖放提示。暗夜的蓝换成白 50%（在各层底上都 ≥3:1）。
+    @MainActor public static var accentLine: Color { accentPalette.line }
+
+    /// 主操作按钮的底，配 `actionInk`。暗夜下选蓝色时是实心蓝 + 白字，其余是强调色淡底 + 同色字。
+    @MainActor public static var actionFill: Color { accentPalette.action }
+    @MainActor public static var actionFillHover: Color { accentPalette.actionHover }
+    @MainActor public static var actionFillPressed: Color { accentPalette.actionPressed }
+    @MainActor public static var actionFillDisabled: Color { accentPalette.actionDisabled }
+    /// 主操作按钮上的文字图标。
+    @MainActor public static var actionInk: Color { accentPalette.actionInk }
+
     /// Nonisolated default accent (fixed blue, still dark/light dynamic) for use
     /// as a **default parameter / stored-property value** in nonisolated inits.
     /// uTable builds in Swift 5 mode, where default-argument expressions are
@@ -229,6 +267,10 @@ public enum UD {
     /// Explicit callers may still pass the dynamic `UD.accent`.
     public nonisolated static let accentDefault = dyn(AccentColor.blue.accentSpec(dark: true),
                                                AccentColor.blue.accentSpec(dark: false))
+
+    /// `accentDefault` 的文字 / 图标 / 指示版（固定蓝：日间蓝、暗夜白），用在 nonisolated 默认参数里。
+    public nonisolated static let accentInkDefault = dyn(AccentColor.blue.inkSpec(dark: true),
+                                                  AccentColor.blue.inkSpec(dark: false))
 
     /// AI 介入固定紫（设计稿 `#a78bfa`，§6）。与连接强调色刻意区分；深浅同值。
     /// 快捷命令「AI 介入」徽标 / 开关 / 闪标 / 图标染色专用。
@@ -303,23 +345,23 @@ public enum UD {
 
     // MARK: - 行态 Row / Tab（uTable.dc.html v2 --u-row-hover / --u-row-sel / --u-tab-active）
     // rowHover = 中性 hover（日 黑4%）。导航类选中态（列表行 / pill / ⌘K 行 / 底部导航）
-    // = accent 填充（深 14% / 日 12%，调色板 sel）+ accent 文字图标（清单 §4「驾驶舱」样式），
-    // 无 accent 描边。选中底与文字同属强调色：1.21.0 起 `rowSelected` 跟随 `AccentState`，
+    // = accent 填充（深 20% / 日 12%，调色板 sel）+ accent 文字图标（清单 §4「驾驶舱」样式），
+    // 无 accent 描边；暗夜选蓝色时是白 14% 底 + 白字。选中底与文字同属强调色：1.21.0 起 `rowSelected` 跟随 `AccentState`，
     // 与 `UD.accent*` 一样从缓存的 `AccentPalette` 取（同一强调色返回同一实例，理由见上）。
     public nonisolated static let rowHover    = dyn(.white(0.035), .black(0.04))
 
-    /// 导航类选中行底，跟随用户选的强调色（深 14% / 日 12%）。
+    /// 导航类选中行底，跟随用户选的强调色（深 20% / 日 12%；暗夜的蓝是白 14%）。
     /// 1.21.0 前是固定蓝的 `nonisolated static let`；nonisolated 上下文请改用 `rowSelectedDefault`。
     @MainActor public static var rowSelected: Color { accentPalette.rowSelected }
 
     /// Nonisolated default row-selection fill (fixed blue, still dark/light dynamic;
-    /// 14% dark / 12% light) for use as a **default parameter / stored-property value**
+    /// neutral white 14% dark / blue 12% light) for use as a **default parameter / stored-property value**
     /// in nonisolated contexts — e.g. Swift 5 language mode clients such as uTable,
     /// where default-argument expressions are nonisolated and can't reference the
-    /// `@MainActor` `rowSelected` getter. This is exactly the value `rowSelected` had
-    /// before 1.21.0; apps without an accent switcher see no difference at runtime.
+    /// `@MainActor` `rowSelected` getter. It always equals `rowSelected` under the blue
+    /// accent, so apps without an accent switcher see no difference at runtime.
     /// Views that should follow the user's accent must read `UD.rowSelected` instead.
-    public nonisolated static let rowSelectedDefault = dyn(AccentColor.blue.accentSpec(dark: true).withAlpha(0.20),
+    public nonisolated static let rowSelectedDefault = dyn(.white(0.14),
                                                     AccentColor.blue.accentSpec(dark: false).withAlpha(0.12))
     /// 激活 Tab 底（日间 = panelHi；暗夜保持与编辑器正文同底的无缝拼接 = bg 深色）。
     public nonisolated static let tabActive   = dyn(.hex(0x000000), .hex(0xF0F0F0))

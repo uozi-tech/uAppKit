@@ -97,12 +97,12 @@ private struct UDStreamCaret: View {
         Group {
             // Reduce Motion：停掉闪烁，光标常显（瞬时态）。
             if reduceMotion {
-                Rectangle().fill(UD.accent)
+                Rectangle().fill(UD.accentInk)
             } else {
                 // 闪烁走 CA（见 `Motion/UDMotion.swift`）：SwiftUI `.repeatForever`
                 // 会让整个窗口在流式回答全程满帧重绘。
                 UDMotionShape(
-                    color: UD.accent,
+                    color: UD.accentInk,
                     content: .fill(cornerRadius: 0, size: nil),
                     motion: UDMotion(opacity: .init(from: 1, to: 0), duration: 1.1,
                                      autoreverses: true, timing: .easeInEaseOut)

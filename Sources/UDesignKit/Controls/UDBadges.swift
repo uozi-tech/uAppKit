@@ -107,7 +107,7 @@ public struct UDHostDot: View {
     let color: Color
     let pulse: Bool
 
-    public init(color: Color = UD.accentDefault, pulse: Bool = false) {
+    public init(color: Color = UD.accentInkDefault, pulse: Bool = false) {
         self.color = color
         self.pulse = pulse
     }

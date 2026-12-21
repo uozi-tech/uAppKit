@@ -535,7 +535,7 @@ final class UDMenuNativeCellView: UDPanelNativeCellView {
         let foreground: NSColor = if visual.danger {
             NSColor(UD.danger)
         } else if visual.active || visual.checked {
-            NSColor(UD.accent)
+            NSColor(UD.accentInk)
         } else {
             NSColor(UD.text2)
         }
@@ -688,7 +688,7 @@ public struct UDMenuItem: Identifiable {
     HStack(alignment: .top, spacing: 24) {
         // (a) 模型选择器
         UDMenu(width: 184, head: "模型", items: [
-            UDMenuItem(label: "claude-sonnet", dotColor: UD.accent, active: true),
+            UDMenuItem(label: "claude-sonnet", dotColor: UD.accentInk, active: true),
             UDMenuItem(label: "claude-opus", dotColor: UD.accentViolet),
             UDMenuItem(label: "claude-haiku", dotColor: UD.success),
         ])

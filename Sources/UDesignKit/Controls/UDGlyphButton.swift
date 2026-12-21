@@ -16,7 +16,7 @@ public struct UDGlyphButton: View {
     var iconSize: CGFloat = 13
     var radius: CGFloat = 6
     var active: Bool = false
-    var tint: Color = UD.accentDefault
+    var tint: Color = UD.accentInkDefault
     var activeFillOpacity: Double = 0.14
     var help: String = ""
     let action: () -> Void
@@ -30,7 +30,7 @@ public struct UDGlyphButton: View {
         iconSize: CGFloat = 13,
         radius: CGFloat = 6,
         active: Bool = false,
-        tint: Color = UD.accentDefault,
+        tint: Color = UD.accentInkDefault,
         activeFillOpacity: Double = 0.14,
         help: String = "",
         action: @escaping () -> Void

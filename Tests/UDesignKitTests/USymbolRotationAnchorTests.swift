@@ -141,7 +141,7 @@ final class USymbolRotationAnchorTests: XCTestCase {
         XCTAssertFalse(source.contains("TimelineView"), "UDButton.swift 不应再使用 TimelineView")
     }
 
-    /// 旋转时独立 `NSHostingView` 通过 `udIconForegroundColor` 保持按钮前景色（如 `.filled` 的 accentInk），不退回黑白主色。
+    /// 旋转时独立 `NSHostingView` 通过 `udIconForegroundColor` 保持按钮前景色（如 `.filled` 的 actionInk），不退回黑白主色。
     func testSpinningIconPreservesButtonForegroundColor() throws {
         _ = NSApplication.shared
         func spinViews(in root: NSView) -> [NSView] {
@@ -155,7 +155,7 @@ final class USymbolRotationAnchorTests: XCTestCase {
         defer { window.contentView = NSView(); window.orderOut(nil) }
 
         let view = UDIconButton(systemImage: "arrow.clockwise", style: .filled, isSpinning: true) {}
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, .light)
         let host = NSHostingView(rootView: view)
         host.frame = NSRect(x: 0, y: 0, width: 40, height: 40)
         window.contentView = host
@@ -171,7 +171,7 @@ final class USymbolRotationAnchorTests: XCTestCase {
         let rep = try XCTUnwrap(innerHost.bitmapImageRepForCachingDisplay(in: innerHost.bounds))
         innerHost.cacheDisplay(in: innerHost.bounds, to: rep)
 
-        // 图标应画出带色彩（非灰阶）的像素：accentInk 在深色下有明显饱和度。
+        // 图标应画出带色彩（非灰阶）的像素：actionInk 在日间有明显饱和度（暗夜的蓝是白字，分不出有没有退回黑白）。
         var hasChromaticPixel = false
         for y in 0..<rep.pixelsHigh {
             for x in 0..<rep.pixelsWide {

@@ -5,6 +5,11 @@ import Observation
 /// `.blue` 取组件库调色板的主色三态（Ant Design 预设：深 #1668DC / #3C89E8 / #65A9F3，
 /// 浅 #1677FF / #4096FF / #69B1FF）；其余从 base 派生。纯值类型，可单测。
 /// hover / pressed 一律**向亮色**走（pressed 最亮），与调色板「base · hover · pressed 逐级变亮」一致。
+///
+/// **暗夜下的蓝是例外**（2026-12-21 用户定）：深底上的蓝字、蓝图标、蓝色淡底又暗又糊，不拿来表示强调。
+/// - 文字、图标（`inkSpec`）和选中 / 强调的淡底（`softSpec` 等）改用中性白；
+/// - 非用蓝不可的地方（主操作按钮、开关、勾选框）用实心蓝底，上面的文字图标一律白色。
+/// 实心蓝上要压白字，所以这一档的 hover 只提亮到白字仍 ≥4.5:1，按下则加深。
 public enum AccentColor: String, CaseIterable, Identifiable, Sendable {
     case blue, purple, green, orange, red
     public var id: String { rawValue }
@@ -31,26 +36,33 @@ public enum AccentColor: String, CaseIterable, Identifiable, Sendable {
 
     public func accentSpec(dark: Bool) -> UD.ColorSpec { base(dark: dark) }
 
+    /// 暗夜下不拿这个颜色当文字、图标和淡底，改用中性白（见类型说明）。只有蓝色。
+    var isNeutralInDark: Bool { self == .blue }
+
     /// 悬停色：调色板 hover（Ant 5 号色）。非蓝色向白混 18%，与蓝色两档的提亮幅度相当。
+    /// 暗夜的蓝只用在实心底上：#2472E0，白字 4.6:1。
     public func hoverSpec(dark: Bool) -> UD.ColorSpec {
-        if self == .blue { return dark ? .hex(0x3C89E8) : .hex(0x4096FF) }
+        if self == .blue { return dark ? .hex(0x2472E0) : .hex(0x4096FF) }
         return base(dark: dark).mixedWithWhite(0.18)
     }
 
     /// 文字 / 图标用的强调色。日间即主色（调色板 accentInk = primary）；暗夜深底上主色偏暗，
-    /// 文字再提亮一档（蓝 #4C9BF5：在卡面 / 选中行上都 ≥4.5:1）。
+    /// 文字再提亮一档。暗夜的蓝不当文字色，用白。
     public func inkSpec(dark: Bool) -> UD.ColorSpec {
-        if self == .blue { return dark ? .hex(0x4C9BF5) : base(dark: false) }
+        if self == .blue { return dark ? .hex(0xFFFFFF) : base(dark: false) }
         return base(dark: dark).brightened(dark ? 1.22 : 0.84)
     }
 
+    /// 强调淡底。暗夜的蓝换成白 10%。
     public func softSpec(dark: Bool) -> UD.ColorSpec {
-        base(dark: dark).withAlpha(dark ? 0.10 : 0.12)
+        if dark, isNeutralInDark { return .white(0.10) }
+        return base(dark: dark).withAlpha(dark ? 0.10 : 0.12)
     }
 
     /// 按下色：调色板 pressed（Ant 4 号色，比 hover 更亮）。非蓝色向白混 36%。
+    /// 暗夜的蓝上面压着白字，再亮就看不清了，改成加深：#1259C0，白字 6.5:1。
     public func pressedSpec(dark: Bool) -> UD.ColorSpec {
-        if self == .blue { return dark ? .hex(0x65A9F3) : .hex(0x69B1FF) }
+        if self == .blue { return dark ? .hex(0x1259C0) : .hex(0x69B1FF) }
         return base(dark: dark).mixedWithWhite(0.36)
     }
 }

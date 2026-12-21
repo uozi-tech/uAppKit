@@ -231,7 +231,7 @@ private struct UPaneTabChipVisual: View {
 
     private var iconColor: Color {
         switch activity {
-        case .active:         return descriptor.accentColor ?? UD.accent
+        case .active:         return descriptor.accentColor ?? UD.accentInk
         case .frontUnfocused: return UD.text2
         case .inactive:       return UD.text3
         }
@@ -272,7 +272,7 @@ private struct UPaneTabChipVisual: View {
                 .lineLimit(1)
                 .fixedSize()
             if descriptor.isDirty {
-                Circle().fill(descriptor.accentColor ?? UD.accent).frame(width: 6, height: 6)
+                Circle().fill(descriptor.accentColor ?? UD.accentInk).frame(width: 6, height: 6)
             }
             UPaneTabCloseButton(styleKind: .card, isFront: isFront, hoverState: hoverState, onClose: onClose)
         }
@@ -305,7 +305,7 @@ private struct UPaneTabChipVisual: View {
                 .lineLimit(1)
                 .fixedSize()
             if descriptor.isDirty {
-                Circle().fill(descriptor.accentColor ?? UD.accent).frame(width: 6, height: 6)
+                Circle().fill(descriptor.accentColor ?? UD.accentInk).frame(width: 6, height: 6)
             }
             UPaneTabCloseButton(styleKind: .classic, isFront: isFront, hoverState: hoverState, onClose: onClose)
         }
@@ -313,7 +313,7 @@ private struct UPaneTabChipVisual: View {
         .frame(height: stripHeight)
         .background(hovering ? UD.panelHover : Color.clear)
         .overlay(alignment: .top) {
-            if activity == .active { Rectangle().fill(UD.accent).frame(height: 2) }
+            if activity == .active { Rectangle().fill(UD.accentInk).frame(height: 2) }
         }
         .overlay(alignment: .trailing) {
             Rectangle().fill(UD.border).frame(width: 1)

@@ -215,7 +215,7 @@ public struct UControlSettingsSections: View {
 
     static func pillColor(for status: SkillInstallStatus) -> Color {
         switch status {
-        case .installed: return UD.accent
+        case .installed: return UD.accentInk
         case .brokenLink: return UD.caution
         case .conflict: return UD.danger
         case .notInstalled: return UD.text4

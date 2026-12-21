@@ -14,7 +14,7 @@ import SwiftUI
 //         UDSettingsPageHeader(title: "通用", subtitle: "启动与更新")
 //         UDSettingsGroup(title: "启动", footer: "…") {
 //             UDSettingsRow(label: "启动时") { … }
-//             UDSettingsListRow(icon: "key", tint: UD.accent, title: "SSH 密钥", subtitle: "3 把") { … }
+//             UDSettingsListRow(icon: "key", tint: UD.accentInk, title: "SSH 密钥", subtitle: "3 把") { … }
 //         }
 //     }
 //
@@ -132,7 +132,7 @@ public enum UDSettingsTone: Sendable, Equatable {
         switch self {
         case .muted:   return UD.text3
         case .neutral: return UD.text2
-        case .active:  return UD.accent
+        case .active:  return UD.accentInk
         case .warning: return UD.caution
         case .success: return UD.success
         case .danger:  return UD.danger
@@ -637,7 +637,7 @@ public struct UDSettingsNumberField: View {
                 .background { RoundedRectangle(cornerRadius: 7).fill(UD.inputFill) }
                 .overlay {
                     RoundedRectangle(cornerRadius: 7)
-                        .strokeBorder(focused ? UD.accent : UD.inputBorder, lineWidth: 1)
+                        .strokeBorder(focused ? UD.accentLine : UD.inputBorder, lineWidth: 1)
                 }
                 .animation(.easeOut(duration: 0.15), value: focused)
                 .accessibilityValue(Text(verbatim: suffix.map { "\(value) \($0)" } ?? "\(value)"))

@@ -25,13 +25,15 @@ final class UDRowSelectedAccentTests: XCTestCase {
         try await super.tearDown()
     }
 
-    /// 每个强调色解析出的选中行底：RGB 等于该强调色本身（同色相），alpha 深 14% / 日 12%。
+    /// 每个强调色解析出的选中行底：RGB 等于该强调色本身（同色相），alpha 深 20% / 日 12%。
+    /// 暗夜的蓝不染色，是白 14%（`UDDarkBlueAccentTests`）。
     func testRowSelectedFollowsEachAccentWithFixedAlpha() throws {
         let state = AccentState(defaults: defaults)
         for accent in AccentColor.allCases {
             state.selected = accent
             let palette = UD.accentPalette(for: state.selected)
             for (appearance, alpha) in [(NSAppearance.Name.darkAqua, 0.20), (.aqua, 0.12)] {
+                if accent.isNeutralInDark, appearance == .darkAqua { continue }
                 let row = try resolve(palette.rowSelected, under: appearance)
                 let base = try resolve(palette.accent, under: appearance)
                 let where_ = "\(accent.rawValue) @ \(appearance.rawValue)"
@@ -39,7 +41,7 @@ final class UDRowSelectedAccentTests: XCTestCase {
                 XCTAssertEqual(row.greenComponent, base.greenComponent, accuracy: 0.002, where_)
                 XCTAssertEqual(row.blueComponent, base.blueComponent, accuracy: 0.002, where_)
                 XCTAssertEqual(row.alphaComponent, alpha, accuracy: 0.002,
-                               "选中行底的 alpha 变了（\(where_)）——深 14% / 日 12% 是调色板 sel 的值。")
+                               "选中行底的 alpha 变了（\(where_)）——应为深 20% / 日 12%。")
                 if base.saturationComponent > 0.05 {
                     XCTAssertEqual(row.hueComponent, base.hueComponent, accuracy: 0.002,
                                    "选中行底的色相不等于强调色（\(where_)）。")
@@ -69,7 +71,7 @@ final class UDRowSelectedAccentTests: XCTestCase {
         }
     }
 
-    /// `rowSelectedDefault` 是 1.21.0 前 `rowSelected` 的原值：固定蓝、深 14% / 日 12%，
+    /// `rowSelectedDefault` 不跟随选色：固定蓝（日 12%、暗夜是白 14%），
     /// 与蓝色调色板的 rowSelected 解析值一致（uTable 这类无切换器的 app 行为不变）。
     func testRowSelectedDefaultMatchesBluePalette() throws {
         let blue = UD.accentPalette(for: .blue).rowSelected

@@ -37,6 +37,7 @@ public struct UDTriCheckbox: View {
 
     /// `.dense` 不走 `Button`，`.disabled()` 就不再自动拦点击 —— 得自己读回来。
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(
         state: UDTriState,
@@ -89,13 +90,16 @@ public struct UDTriCheckbox: View {
         }
     }
 
+    /// 暗夜的「部分」和「全选」一样是实心底、白色记号（横杠对勾之分），不用淡蓝底上的蓝横杠。
+    private var solidPart: Bool { colorScheme == .dark }
+
     private var visual: some View {
         ZStack {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(state == .on ? tint
+                .fill(state == .on || (state == .part && solidPart) ? tint
                       : state == .part ? tint.opacity(0.22) : UD.uw05)
                 .frame(width: size, height: size)
-            if state == .part {
+            if state == .part, !solidPart {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .stroke(tint.opacity(0.35), lineWidth: 1)
                     .frame(width: size, height: size)
@@ -106,7 +110,7 @@ public struct UDTriCheckbox: View {
                     .font(.system(size: size * 0.45, weight: .bold))
                     .foregroundStyle(.white)
             case .part:
-                Capsule().fill(tint).frame(width: size * 0.45, height: 1.8)
+                Capsule().fill(solidPart ? Color.white : tint).frame(width: size * 0.45, height: 1.8)
             case .off:
                 EmptyView()
         }

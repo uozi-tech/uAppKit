@@ -69,13 +69,13 @@ public struct UDToolbarNewButton: View {
                 Text("新建", bundle: ModuleBundle.bundle)
             }
             .font(UD.control)
-            .foregroundStyle(UD.accentInk)
+            .foregroundStyle(UD.actionInk)
             .padding(.horizontal, 14)
             .frame(height: 32)
             .background {
-                // v2 tint 主按钮：accent 14% 底 + accent 色文字、无边。
+                // 主操作配色、无边。
                 RoundedRectangle(cornerRadius: UD.Radius.md, style: .continuous)
-                    .fill(UD.accentTint)
+                    .fill(UD.actionFill)
             }
         }
         .buttonStyle(.udPlain)

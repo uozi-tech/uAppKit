@@ -97,7 +97,7 @@ public struct UDPreviewTab: View {
 
                 if dirty {
                     Circle()
-                        .fill(UD.accent)
+                        .fill(UD.accentInk)
                         .frame(width: 6, height: 6)
                 }
             }
@@ -146,7 +146,7 @@ public struct UDPreviewTab: View {
         if active {
             // 激活页顶部强调色指示条：1.5px。
             Rectangle()
-                .fill(UD.accent)
+                .fill(UD.accentInk)
                 .frame(height: 1.5)
         }
     }
@@ -251,7 +251,7 @@ public struct UDTermTab: View {
         if active {
             // 激活页顶部强调色指示条：1.5px。
             Rectangle()
-                .fill(UD.accent)
+                .fill(UD.accentInk)
                 .frame(height: 1.5)
         }
     }

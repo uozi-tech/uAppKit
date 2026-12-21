@@ -23,7 +23,7 @@ public enum UPaneTabIcon: Sendable, Hashable {
 public struct UPaneTabDescriptor {
     public var title: String
     public var icon: UPaneTabIcon
-    /// 图标在 `.active` 态下的着色。nil = 用 `UD.accent`。
+    /// 图标在 `.active` 态下的着色。nil = 用 `UD.accentInk`。
     public var accentColor: Color?
     /// 标题前的状态圆点（uTerm 终端标签的连接状态）。nil = 不画。
     public var leadingDot: Color?

@@ -7,11 +7,12 @@ import XCTest
 /// `UD.accentDivider`：可拖分隔线悬停 / 拖动时的颜色，是强调色本身的 50%（2026-11-26，实色太抢眼）。
 @MainActor
 final class UDAccentDividerTests: XCTestCase {
-    /// 每个强调色、深浅两种外观：RGB 等于强调色本身，alpha 50%。
+    /// 每个强调色、深浅两种外观：RGB 等于强调色本身，alpha 50%。暗夜的蓝除外（`UDDarkBlueAccentTests`）。
     func testDividerIsHalfAlphaOfEachAccent() throws {
         for accent in AccentColor.allCases {
             let palette = UD.accentPalette(for: accent)
             for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+                if accent.isNeutralInDark, appearance == .darkAqua { continue }
                 let divider = try resolve(palette.divider, under: appearance)
                 let base = try resolve(palette.accent, under: appearance)
                 let where_ = "\(accent.rawValue) @ \(appearance.rawValue)"

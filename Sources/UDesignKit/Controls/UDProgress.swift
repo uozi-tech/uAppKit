@@ -16,12 +16,12 @@ public enum UDTransferRowLayout {
 /// 宽度按 `progress` 比例（无发光）。
 public struct UDLinearBar: View {
     var progress: Double
-    var color: Color = UD.accentDefault
+    var color: Color = UD.accentInkDefault
     var height: CGFloat = 6
 
     private var clamped: Double { min(max(progress, 0), 1) }
 
-    public init(progress: Double, color: Color = UD.accentDefault, height: CGFloat = 6) {
+    public init(progress: Double, color: Color = UD.accentInkDefault, height: CGFloat = 6) {
         self.progress = progress
         self.color = color
         self.height = height
@@ -72,14 +72,14 @@ public struct UDIndeterminateBar: View {
                 if reduceMotion {
                     // Reduce Motion：停掉滑动，滑块静置居中（瞬时态）。
                     Capsule()
-                        .fill(UD.accent)
+                        .fill(UD.accentInk)
                         .frame(width: sliderWidth, height: height)
                         .offset(x: (width - sliderWidth) / 2)
                 } else {
                     // 滑块走 CA（见 `Motion/UDMotion.swift`）：SwiftUI `.repeatForever`
                     // 会把整个宿主窗口钉在满帧重绘上，代价跟视图树大小成正比。
                     UDMotionShape(
-                        color: UD.accent,
+                        color: UD.accentInk,
                         content: .fill(cornerRadius: nil,
                                        size: CGSize(width: sliderWidth, height: height)),
                         motion: UDMotion(translationX: .init(from: -sliderWidth, to: width),
@@ -105,11 +105,11 @@ public struct UDIndeterminateBar: View {
 public struct UDRing: View {
     var progress: Double
     var size: CGFloat = 44
-    var color: Color = UD.accentDefault
+    var color: Color = UD.accentInkDefault
 
     private var clamped: Double { min(max(progress, 0), 1) }
 
-    public init(progress: Double, size: CGFloat = 44, color: Color = UD.accentDefault) {
+    public init(progress: Double, size: CGFloat = 44, color: Color = UD.accentInkDefault) {
         self.progress = progress
         self.size = size
         self.color = color

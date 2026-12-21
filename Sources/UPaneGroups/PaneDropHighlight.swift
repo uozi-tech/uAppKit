@@ -10,7 +10,7 @@ public struct PaneDropHighlight: View {
 
     public init(zone: PaneDropZone, color: Color? = nil) {
         self.zone = zone
-        self.color = color ?? UD.accent
+        self.color = color ?? UD.accentInk
     }
 
     public var body: some View {

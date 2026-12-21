@@ -626,7 +626,7 @@ private struct PaneFocusRing<Payload>: View {
     var body: some View {
         let isActive = groupBox.isActiveGroup
         RoundedRectangle(cornerRadius: 6)
-            .strokeBorder(isActive ? UD.accent : Color.clear, lineWidth: 1.5)
+            .strokeBorder(isActive ? UD.accentLine : Color.clear, lineWidth: 1.5)
             .allowsHitTesting(false)
     }
 }

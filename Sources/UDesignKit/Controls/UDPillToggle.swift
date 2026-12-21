@@ -14,7 +14,7 @@ public struct UDPillToggle: View {
     var hint: String? = nil
     let isOn: Bool
     /// 开态状态点颜色（默认 accent；「已授权」类语义可传 `UD.success`）。
-    var onDot: Color = UD.accentDefault
+    var onDot: Color = UD.accentInkDefault
     let action: () -> Void
 
     @Environment(\.isEnabled) private var isEnabled
@@ -24,7 +24,7 @@ public struct UDPillToggle: View {
         label: String,
         hint: String? = nil,
         isOn: Bool,
-        onDot: Color = UD.accentDefault,
+        onDot: Color = UD.accentInkDefault,
         action: @escaping () -> Void
     ) {
         self.label = label

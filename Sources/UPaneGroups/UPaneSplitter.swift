@@ -211,7 +211,7 @@ private struct UPaneSplitterIndicator: View {
                 let long = UPaneWellMetrics.gripLength
                 let thin = UPaneWellMetrics.gripThickness
                 Capsule()
-                    .fill(dragging ? UD.accent : UD.text4)
+                    .fill(dragging ? UD.accentInk : UD.text4)
                     .frame(width: orientation == .vertical ? thin : long,
                            height: orientation == .vertical ? long : thin)
                     .opacity(dragging || hovering ? 1 : 0)

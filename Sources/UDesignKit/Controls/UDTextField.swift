@@ -169,7 +169,7 @@ public struct UDTextField: View {
 
     private var borderColor: Color {
         if hasError { return UD.danger }
-        if focused { return UD.accent }
+        if focused { return UD.accentLine }
         return UD.inputBorder   // 闲置：日间细边、暗夜透明（占位防跳动）
     }
 
@@ -177,7 +177,7 @@ public struct UDTextField: View {
     private var ringColor: Color {
         guard showsFocusRing else { return .clear }
         if hasError { return UD.danger.opacity(0.12) }
-        if focused { return UD.accent.opacity(0.13) }
+        if focused { return UD.accentInk.opacity(0.13) }
         return Color.clear
     }
 }

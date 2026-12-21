@@ -12,7 +12,7 @@ import SwiftUI
 /// 用法与 `Image(systemName:)` 对齐：
 /// ```swift
 /// UIcon(.navWorkspace, size: 17)
-///     .foregroundStyle(active ? UD.accent : UD.text3)
+///     .foregroundStyle(active ? UD.accentInk : UD.text3)
 /// ```
 public enum UIconEngine {}
 

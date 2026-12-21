@@ -14,7 +14,8 @@ import UIKit
 /// 通过自定义 `ButtonStyle` 读 hover（`.onHover`）+ `configuration.isPressed`。
 ///
 /// v2 约定：**有填充就没有描边**（透明 1pt 描边占位防聚焦跳动）；两主题同构——
-/// primary = accent 14% tint 底 + accent 色文字（非白字），hover / 按下换 hover / pressed 色的 tint；
+/// primary = accent 14% tint 底 + accent 色文字，hover / 按下换 hover / pressed 色的 tint；
+/// 暗夜下选蓝色时是实心蓝底 + 白字（`UD.actionFill` / `UD.actionInk`）；
 /// secondary / ghost = `button2` 三态填充；danger = danger 14% tint 底 + danger 文字；
 /// link = 透明底 + accent 文字。
 /// `isLoading` 时前置 `ProgressView` 迷你转子、按钮不可点、文案由调用方切换（「创建中…」等）。
@@ -62,7 +63,8 @@ public struct UDButton: View {
     /// 转子颜色随风格取按钮的基准文本色（circular `ProgressView` 走 `.tint`）。
     private var spinnerTint: Color {
         switch style {
-        case .primary, .link: return UD.accent
+        case .primary: return UD.actionInk
+        case .link: return UD.accentInk
         case .secondary, .ghost: return UD.text2
         case .danger: return UD.danger
         }
@@ -100,7 +102,7 @@ public struct UDButton: View {
 
 /// 按钮内嵌的键位小帽：背景用当前前景色的低透明度叠底，文本继承按钮前景色，
 /// 故在实心 / 半透明 / 各风格按钮上都自洽（无需感知具体风格）。
-private struct UDButtonKbd: View {
+struct UDButtonKbd: View {
     let text: String
     public var body: some View {
         Text(UFormat.shortcut(text))
@@ -174,14 +176,13 @@ private struct UDButtonStyle: ButtonStyle {
 
         switch style {
         case .primary:
-            // tint 型主按钮：accent 14% 底 + accent 色文字（非白字）。
             guard isEnabled else {
-                return Palette(bg: UD.accentTintDisabled, border: .clear,
-                               text: UD.accentInk.opacity(0.45))
+                return Palette(bg: UD.actionFillDisabled, border: .clear,
+                               text: UD.actionInk.opacity(0.45))
             }
-            let bg: Color = down ? UD.accentTintPressed
-                                 : (hover ? UD.accentTintHover : UD.accentTint)
-            return Palette(bg: bg, border: .clear, text: UD.accentInk)
+            let bg: Color = down ? UD.actionFillPressed
+                                 : (hover ? UD.actionFillHover : UD.actionFill)
+            return Palette(bg: bg, border: .clear, text: UD.actionInk)
 
         case .secondary, .ghost:
             // 次按钮 / 幽灵：调色板 button2 三态填充、无边。
@@ -217,7 +218,7 @@ private struct UDButtonStyle: ButtonStyle {
 
 /// 纯图标钮（工具栏 / 行尾操作）。默认 28×28 `.plain`（无描边，idle `UD.text3`、
 /// hover 底 `UD.panelHover` + 文本 `UD.text`、按下叠更亮底）。另有：
-/// `.filled` = accentTint 底 + accent 图标；`.bordered` = uw04 底 + hairline 描边；
+/// `.filled` = 主操作配色（`UD.actionFill` 底 + `UD.actionInk` 图标）；`.bordered` = uw04 底 + hairline 描边；
 /// `.danger` = 透明 idle，hover 染 danger 底 + danger 图标。`size` 可调（迷你清除 18 /
 /// 密码框 26 / 翻页 32）。仅切底色与文本，无位移、无投影。
 public struct UDIconButton: View {
@@ -760,9 +761,9 @@ private struct UDIconButtonStyle: ButtonStyle {
                                  : (hover ? UD.panelHover : .clear)
             return Palette(bg: bg, border: .clear, text: text)
         case .filled:
-            guard isEnabled else { return Palette(bg: UD.accentTintDisabled, border: .clear, text: UD.accentInk.opacity(0.45)) }
-            let bg: Color = down ? UD.accentTintPressed : (hover ? UD.accentTintHover : UD.accentTint)
-            return Palette(bg: bg, border: .clear, text: UD.accentInk)
+            guard isEnabled else { return Palette(bg: UD.actionFillDisabled, border: .clear, text: UD.actionInk.opacity(0.45)) }
+            let bg: Color = down ? UD.actionFillPressed : (hover ? UD.actionFillHover : UD.actionFill)
+            return Palette(bg: bg, border: .clear, text: UD.actionInk)
         case .bordered:
             let text: Color = !isEnabled ? UD.text4 : ((hover || down) ? UD.text : UD.text2)
             let bg: Color = down ? UD.button2Pressed : (hover ? UD.button2Hover : UD.button2)

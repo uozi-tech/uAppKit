@@ -82,5 +82,11 @@ final class UDAccentTokenIdentityTests: XCTestCase {
         ("accentTint", { UD.accentTint }),
         ("accentTintHover", { UD.accentTintHover }),
         ("accentTintDisabled", { UD.accentTintDisabled }),
+        ("accentLine", { UD.accentLine }),
+        ("actionFill", { UD.actionFill }),
+        ("actionFillHover", { UD.actionFillHover }),
+        ("actionFillPressed", { UD.actionFillPressed }),
+        ("actionFillDisabled", { UD.actionFillDisabled }),
+        ("actionInk", { UD.actionInk }),
     ]
 }

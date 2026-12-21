@@ -134,7 +134,7 @@ public struct UDModelPillLabel: View {
     public var body: some View {
         HStack(spacing: 6) {
             Circle()
-                .fill(UD.accent)
+                .fill(UD.accentInk)
                 .frame(width: 5, height: 5)
             Text(label)
                 .font(UD.font(11.5))

@@ -70,8 +70,11 @@ public struct UDToolCall: View {
     }
 
     private var statusColor: Color {
-        isDone ? UD.success : UD.accent
+        isDone ? UD.success : UD.accentInk
     }
+
+    /// 「运行」的字：暗夜压在实心蓝上要纯白，日间是正文色。提成常量的理由同下。
+    private static let runText = UD.dyn(.hex(0xFFFFFF), .hex(0x1F1F1F))
 
     /// 卡片底。提成常量而非在 body 里现调 `UD.dyn`——理由见 `UD.dyn` 的注释。
     private static let cardBg = UD.dyn(.white(0.025), .black(0.042))
@@ -187,16 +190,17 @@ public struct UDToolCall: View {
                     } else {
                         Text("运行", bundle: ModuleBundle.bundle, comment: "按钮：运行命令")
                             .font(UD.font(11.5, weight: .semibold))
-                            .foregroundStyle(approvalsDisabled ? UD.text4 : UD.text)
-                        UDKbd("⌘↵")
+                            .foregroundStyle(approvalsDisabled ? UD.text4 : Self.runText)
+                        UDButtonKbd(text: "⌘↵")
+                            .foregroundStyle(approvalsDisabled ? UD.text4 : Self.runText)
                     }
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 26)
                 .background {
-                    // v2 tint 主按钮：accent 14% 底（禁用 7%），无 accent 描边。
+                    // 主操作底，无描边。
                     RoundedRectangle(cornerRadius: UD.Radius.sm, style: .continuous)
-                        .fill(UD.accent.opacity(approvalsDisabled ? 0.07 : 0.14))
+                        .fill(approvalsDisabled ? UD.actionFillDisabled : UD.actionFill)
                 }
                 .contentShape(Rectangle())
             }
