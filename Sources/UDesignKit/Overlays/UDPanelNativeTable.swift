@@ -189,6 +189,14 @@ final class UDPanelNativeTableView: NSTableView {
         super.reloadData()
     }
 
+    /// 视口尺寸变化时按行高重新定表格的高，不跟着视口等量加高。`NSScrollView` 会把文档视图的
+    /// `autoresizingMask` 设成宽高都跟随（自己设了也会被改回去）：视口从 0 长到最终高时，表格在行高
+    /// 总和之外又多出一个视口高，滚到底就露出一整屏空白。
+    override func resize(withOldSuperviewSize oldSize: NSSize) {
+        super.resize(withOldSuperviewSize: oldSize)
+        tile()
+    }
+
     override var acceptsFirstResponder: Bool { false }
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
