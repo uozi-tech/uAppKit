@@ -156,16 +156,8 @@ public struct UDToolCall: View {
     // MARK: - 输出（已完成）
 
     private func outputRow(_ output: String) -> some View {
-        ScrollView {
-            Text(output)
-                .font(UD.mono(11))
-                .foregroundStyle(UD.text3)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
-        }
-        // 终端输出：从右到左的界面语言下也左起。
-        .environment(\.layoutDirection, .leftToRight)
-        .frame(maxHeight: 110)
+        // 输出长度没有上限：原生文本视图只排视口里那几行（见 `UDLongText`）。
+        UDLongText(text: output, fontSize: 11, color: UD.text3, maxHeight: 110)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .overlay(alignment: .top) {

@@ -384,16 +384,14 @@ struct UDAgentPanelFooter<Context: Sendable, Message: View>: View {
 
 /// 缺省的 assistant 文字：内联 Markdown（加粗、代码、链接），保留换行。块级 Markdown
 /// （列表、代码块、表格）请传 app 自己的渲染器。
+///
+/// 正文是原生 `NSTextView`、流式期间增量更新，见 `UDAgentIncrementalMarkdown`。
 public struct UDAgentPlainMessage: View, Equatable {
     let text: String
     public init(_ text: String) { self.text = text }
 
     public var body: some View {
-        Text(Self.attributed(text))
-            .font(UD.font(12.5))
-            .lineSpacing(3)
-            .foregroundStyle(UD.text)
-            .textSelection(.enabled)
+        UDAgentMessageText(text: text)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 

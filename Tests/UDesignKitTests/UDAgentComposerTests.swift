@@ -4,7 +4,7 @@ import SwiftUI
 import XCTest
 @testable import UDesignKit
 
-/// `UDAgentComposer`：版式常量 + 两条只能盯源文本的行为守卫（同 `UDComposerSourceGuardTests`）。
+/// `UDAgentComposer`：版式常量 + 两条盯源文本的守卫（同 `UDComposerSourceGuardTests`）；键盘与绑定的行为在 `UDNativeTextTests` 里真按键测。
 final class UDAgentComposerTests: XCTestCase {
     /// 工具栏控件与主操作钮都要是点得中的尺寸，且主操作钮不比旁边的控件小。
     func testControlsUseClickableHitTargets() {
@@ -14,7 +14,7 @@ final class UDAgentComposerTests: XCTestCase {
 
     /// 回车要触发发送动作，而不是把焦点留在发送按钮上；且与发送钮同一个门（`canSend`）。
     func testReturnKeyRoutesToSendAction() throws {
-        XCTAssertTrue(try source().contains(".onSubmit(submitIfAllowed)"),
+        XCTAssertTrue(try source().contains("onSubmit: submitIfAllowed"),
                       "UDAgentComposer 必须把 Return 路由到（受 canSend 约束的）发送动作。")
     }
 
@@ -29,7 +29,7 @@ final class UDAgentComposerTests: XCTestCase {
 
     /// 停止必须能从键盘触发，且只在 Agent 在跑时生效。
     func testEscapeRoutesToStopOnlyWhileRunning() throws {
-        XCTAssertTrue(try source().contains(".onExitCommand { if canStop { onStop() } }"),
+        XCTAssertTrue(try source().contains("onExit: { if canStop { onStop() } }"),
                       "UDAgentComposer 必须让 esc 在 canStop 时触发停止。")
     }
 

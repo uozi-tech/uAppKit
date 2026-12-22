@@ -90,7 +90,7 @@ private struct Row: View {
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(item.sendsAtNextStep ? UD.accentInk : UD.text4)
                 .frame(width: 14)
-            Text(item.text)
+            Text(item.text.udSingleLineHead)
                 .font(UD.font(12))
                 .foregroundStyle(UD.text2)
                 .lineLimit(1)

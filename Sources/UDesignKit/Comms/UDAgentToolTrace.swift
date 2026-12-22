@@ -55,13 +55,7 @@ public struct UDAgentToolTrace: View {
 
             if expanded {
                 if !arguments.isEmpty, arguments != "{}" {
-                    Text(arguments)
-                        .font(UD.mono(10.5))
-                        .foregroundStyle(UD.text3)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        // 参数与结果是 JSON / 工具输出：从右到左的界面语言下也左起。
-                        .environment(\.layoutDirection, .leftToRight)
+                    argumentsBody
                 }
                 if let result {
                     Text(Self.truncated(result, length: resolvedLength))
@@ -88,6 +82,25 @@ public struct UDAgentToolTrace: View {
         }
     }
 
+    /// 参数全文。短的照旧整段铺开；长的（整个文件的写入内容）限高内滚，`Text` 排 1MB 要 2 秒多。
+    @ViewBuilder
+    private var argumentsBody: some View {
+        if arguments.utf8.count <= Self.displayCap {
+            Text(arguments)
+                .font(UD.mono(10.5))
+                .foregroundStyle(UD.text3)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // 参数与结果是 JSON / 工具输出：从右到左的界面语言下也左起。
+                .environment(\.layoutDirection, .leftToRight)
+        } else {
+            UDLongText(text: arguments, fontSize: 10.5, color: UD.text3, maxHeight: Self.argumentsMaxHeight)
+        }
+    }
+
+    /// 长参数限高内滚的上限。
+    private static let argumentsMaxHeight: CGFloat = 240
+
     /// 状态从别的变成 `failed` 时自动展开（单测守它）。
     static func shouldAutoExpand(from old: Status, to new: Status) -> Bool {
         old != .failed && new == .failed
@@ -102,7 +115,7 @@ public struct UDAgentToolTrace: View {
                 .font(UD.mono(10.5, weight: .semibold))
                 .foregroundStyle(status == .failed ? UD.danger : UD.text)
             if !expanded, !arguments.isEmpty, arguments != "{}" {
-                Text(arguments)
+                Text(arguments.udSingleLineHead)
                     .font(UD.mono(10))
                     .foregroundStyle(UD.text4)
                     .lineLimit(1)

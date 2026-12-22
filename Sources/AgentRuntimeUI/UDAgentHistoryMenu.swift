@@ -57,24 +57,23 @@ private struct HistoryList: View {
     let onNew: () -> Void
     let onDelete: (ChatSession) -> Void
 
-    /// 一行要显示的东西，打开浮层时取一次：`preview` 要扫一遍该会话的全部消息，
-    /// `relativeTime` 要跑相对时间格式化，都不能留在 `body` 里每次求值都算。
+    /// 一行要显示的东西，打开浮层时取一次：`relativeTime` 要跑相对时间格式化，不能留在 `body` 里每次求值都算。
     struct Entry: Identifiable {
         let session: ChatSession
         let id: PersistentIdentifier
-        let preview: String
         let relativeTime: String
 
         @MainActor init(_ session: ChatSession) {
             self.session = session
             id = session.persistentModelID
-            preview = session.preview
             relativeTime = UFormat.relative(session.updatedAt)
         }
     }
 
     @Environment(\.udMenuDismiss) private var dismiss
     @State private var entries: [Entry] = []
+    /// 第二行的预览，后台取到之前为 nil（行里先留着空位，取到后不跳高）。
+    @State private var previews: [PersistentIdentifier: String]?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -120,6 +119,7 @@ private struct HistoryList: View {
         // 不自带落影：`.anchoredPanel` 已给内容套了 `udShadow(.md)`。再叠一层时外层阴影连内层阴影一起投，
         // 拖到浮层下方 24pt 透明边之外被窗口裁成一条硬边灰块（uGit 助手面板「历史对话」下方的空白）。
         .onAppear { entries = store.sessions(scopeID: scopeID, limit: 100).map(Entry.init) }
+        .task { previews = await store.previews(for: store.sessions(scopeID: scopeID, limit: 100)) }
     }
 
     private func row(_ entry: Entry) -> some View {
@@ -141,8 +141,9 @@ private struct HistoryList: View {
                             .font(UD.font(10))
                             .foregroundStyle(UD.text3)
                     }
-                    if !entry.preview.isEmpty {
-                        Text(entry.preview)
+                    let preview = previews.map { $0[entry.id] ?? "" } ?? " "
+                    if !preview.isEmpty {
+                        Text(verbatim: preview)
                             .font(UD.font(11))
                             .foregroundStyle(UD.text3)
                             .lineLimit(1)

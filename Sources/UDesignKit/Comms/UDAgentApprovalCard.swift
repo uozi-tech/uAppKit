@@ -72,18 +72,8 @@ public struct UDAgentApprovalCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            ScrollView {
-                Text(detail)
-                    .font(UD.mono(10.5))
-                    .foregroundStyle(UD.text)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-            }
-            // 正文是 SQL / 命令 / 参数：从右到左的界面语言下也左起。
-            .environment(\.layoutDirection, .leftToRight)
-            .frame(maxHeight: 180)
-            .fixedSize(horizontal: false, vertical: true)
+            // 正文是 SQL / 命令 / 参数，长度没有上限：原生文本视图只排视口里那几行，恒左起（见 `UDLongText`）。
+            UDLongText(text: detail, fontSize: 10.5, color: UD.text, inset: 8, maxHeight: 180)
             .background { RoundedRectangle(cornerRadius: UD.Radius.sm).fill(UD.uw03) }
 
             if let note, !note.isEmpty {

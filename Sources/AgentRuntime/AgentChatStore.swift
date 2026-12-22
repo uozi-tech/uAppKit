@@ -81,6 +81,27 @@ public final class AgentChatStore {
         return (try? context.fetch(descriptor)) ?? []
     }
 
+    /// 各会话的预览（历史列表第二行），值与 `ChatSession.preview` 相同，只留开头一截。
+    ///
+    /// `ChatSession.preview` 要把该会话的全部消息载入内存：100 个会话、每个 200 条时共 350ms，在主线程上读，
+    /// 历史下拉打开前界面就一直停着。这里换到后台、用自己的 `ModelContext` 读，只看得到已存盘的内容
+    /// （`record` 每条都存）。
+    ///
+    /// 不要改成「每个会话查一次最后一条用户消息」：消息表按会话没有索引，每次都是全表扫，同样的数据要 2.7 秒。
+    public func previews(for sessions: [ChatSession]) async -> [PersistentIdentifier: String] {
+        let ids = Set(sessions.map(\.persistentModelID))
+        let container = context.container
+        return await Task.detached(priority: .userInitiated) {
+            let context = ModelContext(container)
+            let descriptor = FetchDescriptor<ChatSession>(predicate: #Predicate { ids.contains($0.persistentModelID) })
+            var previews: [PersistentIdentifier: String] = [:]
+            for session in (try? context.fetch(descriptor)) ?? [] {
+                previews[session.persistentModelID] = String(session.preview.prefix(300))
+            }
+            return previews
+        }.value
+    }
+
     /// 删除一条会话（连同消息）。返回写库失败的原因（nil = 成功），供调用方提示用户；
     /// 不关心的调用方照旧当语句调用。
     @discardableResult

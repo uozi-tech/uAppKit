@@ -95,7 +95,7 @@ public struct UDTextArea: View {
 
     private var editor: some View {
         ZStack(alignment: .topLeading) {
-            // 占位：TextEditor 没有垂直内衬、左右各有 5pt 行片段留白（lineFragmentPadding），
+            // 占位：编辑器没有垂直内衬、左右各有 5pt 行片段留白（lineFragmentPadding），
             // 所以占位水平 9+5、垂直与编辑器同为 10，光标和占位落在同一位置。
             if text.isEmpty {
                 Text(placeholder)
@@ -105,12 +105,8 @@ public struct UDTextArea: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            TextEditor(text: $text)
-                // TextEditor 没有占位也没有名字，VoiceOver 只读出「文本」；用标签（没有就用占位）命名。
-                .udAccessibilityLabel(accessibilityName.map { Text(verbatim: $0) })
-                .font(contentFont)
-                .foregroundStyle(UD.text)
-                .scrollContentBackground(.hidden)
+            // 没有占位也没有名字时 VoiceOver 只读出「文本」；用标签（没有就用占位）命名。
+            UDPlainTextEditor(text: $text, fontSize: 13, monospaced: monospaced, accessibilityName: accessibilityName)
                 .focused($focused)
                 .disabled(!isEnabled)
                 .padding(.horizontal, 9).padding(.vertical, 10)

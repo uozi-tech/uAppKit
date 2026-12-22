@@ -144,14 +144,11 @@ public struct UDAgentComposer<Accessory: View, Toolbar: View>: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 accessory()
-                TextField(placeholder, text: $text, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(UD.font(fontSize))
-                    .foregroundStyle(UD.text)
-                    .lineLimit(minLines...maxLines)
+                UDGrowingTextField(text: $text, placeholder: placeholder, fontSize: fontSize,
+                                   minLines: minLines, maxLines: maxLines,
+                                   onSubmit: submitIfAllowed,
+                                   onExit: { if canStop { onStop() } })
                     .focused(focus ?? $ownFocus)
-                    .onSubmit(submitIfAllowed)
-                    .onExitCommand { if canStop { onStop() } }
             }
             .padding(.horizontal, 6)
 
