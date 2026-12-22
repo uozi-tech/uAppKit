@@ -61,6 +61,26 @@ public actor IPSecTunnelRegistry {
         }
     }
 
+    /// `key` 现在有没有建好的隧道（正在建的不算）：调用方据此分清接下来的拨号是复用旧隧道还是新建。
+    public func hasEstablishedTunnel(key: String) -> Bool {
+        if case .ready(let tunnel) = entries[key] { return !tunnel.isClosed }
+        return false
+    }
+
+    /// 关掉 `key` 的隧道，前提是没有连接在用。返回 `true` 表示它已经不在了，下次拨号会新建。
+    @discardableResult
+    public func closeIfIdle(key: String) async -> Bool {
+        guard case .ready(let tunnel) = entries[key] else { return entries[key] == nil }
+        guard await tunnel.closeIfIdle() else { return false }
+        forget(key: key, tunnel: tunnel)
+        return true
+    }
+
+    /// 关掉所有没有连接在用的隧道（App 从后台回来、Mac 睡醒时）。
+    public func closeIdleTunnels() async {
+        for key in entries.keys { await closeIfIdle(key: key) }
+    }
+
     /// 关掉全部隧道（App 退出、测试收尾）。
     public func closeAll() async {
         let current = entries

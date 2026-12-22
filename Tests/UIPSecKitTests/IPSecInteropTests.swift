@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import NIOCore
 import XCTest
@@ -148,6 +149,63 @@ final class IPSecInteropTests: XCTestCase {
         let rebuilt = try await registry.tunnel(key: "e2e") { .ikev2(configuration) }
         XCTAssertFalse(rebuilt === tunnel)
         await c.close()
+        await registry.closeAll()
+    }
+
+    /// 系统把 UDP socket 收走（iOS 挂起 App、切网络时发送出错）：隧道立刻结束，下一次拨号直接新建，
+    /// 不会拿着死隧道等到握手超时。
+    func testLosingTheSocketClosesTheTunnelAndNextDialRebuilds() async throws {
+        let registry = IPSecTunnelRegistry()
+        let configuration = try configuration()
+        let dialer = registry.dialer(key: "socket", idleTimeout: .seconds(60)) { .ikev2(configuration) }
+        let client = try await connect(host: "172.30.0.10", dialer: dialer, id: "socket")
+        let tunnel = try await registry.tunnel(key: "socket") { .ikev2(configuration) }
+
+        await tunnel.dropSocketForTesting()
+        let reason = try await tunnel.closed.get()
+        XCTAssertEqual(reason, .deadPeer)
+        XCTAssertTrue(tunnel.isClosed)
+        let stillEstablished = await registry.hasEstablishedTunnel(key: "socket")
+        XCTAssertFalse(stillEstablished)
+
+        let fd = try await dialer.dial(host: "172.30.0.10", port: 22, timeout: .seconds(4))
+        Darwin.close(fd)
+        await client.close()
+        await registry.closeAll()
+    }
+
+    /// `closeIdleTunnels` 只关没人用的：有连接在用的隧道不动，那条连接照常能用。
+    func testCloseIdleTunnelsSparesTunnelsInUse() async throws {
+        let registry = IPSecTunnelRegistry()
+        let configuration = try configuration()
+        let dialer = registry.dialer(key: "idle", idleTimeout: .seconds(60)) { .ikev2(configuration) }
+        let client = try await connect(host: "172.30.0.10", dialer: dialer, id: "idle")
+        let tunnel = try await registry.tunnel(key: "idle") { .ikev2(configuration) }
+
+        await registry.closeIdleTunnels()
+        XCTAssertFalse(tunnel.isClosed)
+        let output = try await client.exec("echo alive")
+        XCTAssertEqual(output, "alive\n")
+
+        await client.close()
+        for _ in 0..<50 where await !registry.closeIfIdle(key: "idle") { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(tunnel.isClosed)
+        let established = await registry.hasEstablishedTunnel(key: "idle")
+        XCTAssertFalse(established)
+        await registry.closeAll()
+    }
+
+    /// 端口没人听时对端回 RST：和「包到不了」（超时）分得开。
+    func testRefusedPortIsReportedAsConnectionReset() async throws {
+        let registry = IPSecTunnelRegistry()
+        let configuration = try configuration()
+        let dialer = registry.dialer(key: "refused") { .ikev2(configuration) }
+        do {
+            Darwin.close(try await dialer.dial(host: "172.30.0.10", port: 2222, timeout: .seconds(4)))
+            XCTFail("没人听的端口连上了")
+        } catch let error as LwIPError {
+            XCTAssertTrue(error.isConnectionReset, "\(error)")
+        }
         await registry.closeAll()
     }
 

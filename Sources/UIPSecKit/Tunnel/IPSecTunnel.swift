@@ -82,6 +82,9 @@ public final class IPSecTunnel: @unchecked Sendable {
                 IKEv1Session(configuration: ikev1, eventLoop: loop, logger: logger, send: send, events: events)
             }
             tunnel.session = session
+            // UDP socket 可能自己没了：iOS 挂起 App 时系统会收走它；网络切换时发送出错（ENETUNREACH 之类），
+            // NIO 也会关掉通道。之后发什么都静默丢掉，隧道必须跟着结束，否则隧道表会一直把它当可用的交出去。
+            channel.closeFuture.whenComplete { [weak tunnel] _ in tunnel?.socketClosed() }
             session.start()
             let deadline = loop.scheduleTask(in: TimeAmount(timeout)) { [weak tunnel] in
                 tunnel?.shutdown(.noResponse)
@@ -145,6 +148,23 @@ public final class IPSecTunnel: @unchecked Sendable {
         }.get()
     }
 
+    /// 没有连接在用就关掉，返回隧道是否已经结束。App 从挂起 / 睡眠回来时用：那之前的隧道多半已经死了，
+    /// 而存活检测要一分多钟才发现。
+    func closeIfIdle() async -> Bool {
+        (try? await stack.eventLoop.submit { [self] in
+            if case .closed = state { return true }
+            guard case .established = state, interface?.connectionCount == 0 else { return false }
+            session?.close()
+            shutdown(nil)
+            return true
+        }.get()) ?? false
+    }
+
+    /// 测试用：像系统收走 socket 那样关掉 UDP 通道（不经 `close()`）。
+    func dropSocketForTesting() async {
+        try? await stack.eventLoop.submit { [self] in channel?.close(promise: nil) }.get()
+    }
+
     private var closedError: IPSecError {
         if case .closed(let error?) = state { return error }
         return .deletedByPeer
@@ -195,6 +215,11 @@ public final class IPSecTunnel: @unchecked Sendable {
             session?.close()
             shutdown(nil)
         }
+    }
+
+    /// UDP 通道关了而隧道还没结束（自己关的那次 `state` 已经是 closed，`shutdown` 直接返回）。
+    private func socketClosed() {
+        if case .connecting = state { shutdown(.noResponse) } else { shutdown(.deadPeer) }
     }
 
     private func shutdown(_ error: IPSecError?) {

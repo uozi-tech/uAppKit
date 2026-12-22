@@ -53,6 +53,9 @@ public struct LwIPError: Error, Sendable, CustomStringConvertible {
         self.operation = operation
     }
 
+    /// 对端回了 RST（端口没人听）：包走到了对端，路是通的。
+    public var isConnectionReset: Bool { code == Int8(ERR_RST.rawValue) }
+
     public var description: String { "\(operation): \(Self.name(code))" }
 
     /// lwIP 的 err_enum_t（lwip_strerr 只在 LWIP_DEBUG 下有）。
