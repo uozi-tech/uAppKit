@@ -25,15 +25,14 @@ final class UDRowSelectedAccentTests: XCTestCase {
         try await super.tearDown()
     }
 
-    /// 每个强调色解析出的选中行底：RGB 等于该强调色本身（同色相），alpha 深 20% / 日 12%。
-    /// 暗夜的蓝不染色，是白 14%（`UDDarkBlueAccentTests`）。
+    /// 每个强调色解析出的选中行底：RGB 等于该强调色本身（同色相），alpha 深 20%（蓝 34%）/ 日 12%。
     func testRowSelectedFollowsEachAccentWithFixedAlpha() throws {
         let state = AccentState(defaults: defaults)
         for accent in AccentColor.allCases {
             state.selected = accent
             let palette = UD.accentPalette(for: state.selected)
             for (appearance, alpha) in [(NSAppearance.Name.darkAqua, 0.20), (.aqua, 0.12)] {
-                if accent.isNeutralInDark, appearance == .darkAqua { continue }
+                let alpha = accent == .blue && appearance == .darkAqua ? 0.34 : alpha
                 let row = try resolve(palette.rowSelected, under: appearance)
                 let base = try resolve(palette.accent, under: appearance)
                 let where_ = "\(accent.rawValue) @ \(appearance.rawValue)"

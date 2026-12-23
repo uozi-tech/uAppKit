@@ -6,9 +6,11 @@ import Observation
 /// 浅 #1677FF / #4096FF / #69B1FF）；其余从 base 派生。纯值类型，可单测。
 /// hover / pressed 一律**向亮色**走（pressed 最亮），与调色板「base · hover · pressed 逐级变亮」一致。
 ///
-/// **暗夜下的蓝是例外**（2026-12-21 用户定）：深底上的蓝字、蓝图标、蓝色淡底又暗又糊，不拿来表示强调。
-/// - 文字、图标（`inkSpec`）和选中 / 强调的淡底（`softSpec` 等）改用中性白；
-/// - 非用蓝不可的地方（主操作按钮、开关、勾选框）用实心蓝底，上面的文字图标一律白色。
+/// **暗夜下的蓝分两档**：主蓝 #1668DC 放在深底上只有 3.3:1，当文字太暗。
+/// - 文字、图标（`inkSpec`）用亮一档的蓝 #85B8FF，各层底上 ≥6:1；描边（`lineSpec`）用 #3C89E8；
+/// - 选中 / 强调的淡底仍是主蓝，按深底加大不透明度，上面的亮蓝字 ≥4.5:1；
+/// - 主操作按钮、开关、勾选框用实心主蓝，上面的文字图标一律白色。
+/// 2026-12-21 曾把文字和淡底都换成中性白，结果选了蓝色的界面几乎看不出强调色，12-22 改成现在这样。
 /// 实心蓝上要压白字，所以这一档的 hover 只提亮到白字仍 ≥4.5:1，按下则加深。
 public enum AccentColor: String, CaseIterable, Identifiable, Sendable {
     case blue, purple, green, orange, red
@@ -36,8 +38,8 @@ public enum AccentColor: String, CaseIterable, Identifiable, Sendable {
 
     public func accentSpec(dark: Bool) -> UD.ColorSpec { base(dark: dark) }
 
-    /// 暗夜下不拿这个颜色当文字、图标和淡底，改用中性白（见类型说明）。只有蓝色。
-    var isNeutralInDark: Bool { self == .blue }
+    /// 暗夜下主色太暗、不能直接当文字和描边，主操作按钮用实心底（见类型说明）。只有蓝色。
+    var isDeepInDark: Bool { self == .blue }
 
     /// 悬停色：调色板 hover（Ant 5 号色）。非蓝色向白混 18%，与蓝色两档的提亮幅度相当。
     /// 暗夜的蓝只用在实心底上：#2472E0，白字 4.6:1。
@@ -47,15 +49,20 @@ public enum AccentColor: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// 文字 / 图标用的强调色。日间即主色（调色板 accentInk = primary）；暗夜深底上主色偏暗，
-    /// 文字再提亮一档。暗夜的蓝不当文字色，用白。
+    /// 文字再提亮一档。暗夜的蓝另取 #85B8FF：同色相，按比例提亮到不了这么亮。
     public func inkSpec(dark: Bool) -> UD.ColorSpec {
-        if self == .blue { return dark ? .hex(0xFFFFFF) : base(dark: false) }
+        if self == .blue { return dark ? .hex(0x85B8FF) : base(dark: false) }
         return base(dark: dark).brightened(dark ? 1.22 : 0.84)
     }
 
-    /// 强调淡底。暗夜的蓝换成白 10%。
+    /// 状态描边。暗夜的蓝提亮到 #3C89E8，在各层底上 ≥3:1。
+    func lineSpec(dark: Bool) -> UD.ColorSpec {
+        dark && isDeepInDark ? .hex(0x3C89E8) : base(dark: dark)
+    }
+
+    /// 强调淡底。暗夜的蓝本身就深，10% 叠上去看不出，用 24%。
     public func softSpec(dark: Bool) -> UD.ColorSpec {
-        if dark, isNeutralInDark { return .white(0.10) }
+        if dark, isDeepInDark { return base(dark: true).withAlpha(0.24) }
         return base(dark: dark).withAlpha(dark ? 0.10 : 0.12)
     }
 

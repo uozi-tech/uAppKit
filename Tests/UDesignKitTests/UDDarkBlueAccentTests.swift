@@ -4,8 +4,8 @@ import SwiftUI
 import XCTest
 @testable import UDesignKit
 
-/// 暗夜下的蓝色强调色（2026-12-21 用户定）：深底上不拿蓝色当文字、图标、淡底和描边，改用中性白；
-/// 非用蓝不可的地方是实心蓝底 + 白字。日间和其余强调色照旧。
+/// 暗夜下的蓝色强调色（2026-12-22）：文字图标用亮一档的蓝，淡底和描边也是蓝的，看得出选了什么颜色，又都看得清；
+/// 主操作是实心主蓝 + 白字。日间和其余强调色照旧。
 @MainActor
 final class UDDarkBlueAccentTests: XCTestCase {
     private typealias RGB = (r: CGFloat, g: CGFloat, b: CGFloat)
@@ -14,18 +14,20 @@ final class UDDarkBlueAccentTests: XCTestCase {
         ("bg", UD.bg), ("panel", UD.panel), ("overlay", UD.overlay), ("overlayHi", UD.overlayHi),
     ]
 
-    func testTextTintAndLineCarryNoHue() throws {
+    func testTextTintAndLineStayBlue() throws {
         let slots: [(String, Color)] = [
             ("ink", blue.ink), ("soft", blue.soft), ("tint", blue.tint), ("tintHover", blue.tintHover),
             ("tintPressed", blue.tintPressed), ("tintDisabled", blue.tintDisabled),
             ("rowSelected", blue.rowSelected), ("divider", blue.divider), ("line", blue.line),
-            ("actionInk", blue.actionInk), ("accentInkDefault", UD.accentInkDefault),
+            ("accentInkDefault", UD.accentInkDefault),
             ("rowSelectedDefault", UD.rowSelectedDefault),
         ]
         for (name, color) in slots {
             let c = try resolve(color, .darkAqua).rgb
-            XCTAssertEqual(max(c.r, c.g, c.b), min(c.r, c.g, c.b), accuracy: 0.004, "暗夜的 \(name) 不该带色相")
+            XCTAssertGreaterThan(c.b - c.r, 0.3, "暗夜的 \(name) 要看得出是蓝色")
         }
+        let onAction = try resolve(blue.actionInk, .darkAqua).rgb
+        XCTAssertEqual(min(onAction.r, onAction.g, onAction.b), 1, accuracy: 0.004, "实心蓝上压白字")
     }
 
     /// 实心蓝上压的是白字：默认、悬停、按下都要看得清。
@@ -47,23 +49,25 @@ final class UDDarkBlueAccentTests: XCTestCase {
         let ink = try resolve(blue.ink, .darkAqua).rgb
         for (name, surface) in surfaces {
             let base = try resolve(surface, .darkAqua).rgb
-            for (tintName, tint) in [("tint", blue.tint), ("tintPressed", blue.tintPressed), ("rowSelected", blue.rowSelected)] {
+            for (tintName, tint) in [("soft", blue.soft), ("tint", blue.tint), ("tintHover", blue.tintHover),
+                                     ("tintPressed", blue.tintPressed), ("rowSelected", blue.rowSelected)] {
                 let fill = composite(try resolve(tint, .darkAqua), over: base)
                 XCTAssertGreaterThanOrEqual(contrast(ink, fill), 4.5, "\(tintName) 叠在 \(name) 上的字")
             }
+            XCTAssertGreaterThanOrEqual(contrast(ink, base), 6, "字直接放在 \(name) 上")
             let line = composite(try resolve(blue.line, .darkAqua), over: base)
             XCTAssertGreaterThanOrEqual(contrast(line, base), 3, "描边画在 \(name) 上")
         }
     }
 
-    /// 选中底要比普通悬停亮，否则选中的一项和鼠标停着的一项分不出。
-    func testSelectionIsBrighterThanHover() throws {
+    /// 选中底要和普通悬停（中性灰）分得开：带明显的蓝。
+    func testSelectionStandsOutFromHover() throws {
         for (name, surface) in surfaces {
             let base = try resolve(surface, .darkAqua).rgb
             let hover = composite(try resolve(UD.panelHover, .darkAqua), over: base)
             for (tintName, tint) in [("tint", blue.tint), ("rowSelected", blue.rowSelected)] {
                 let fill = composite(try resolve(tint, .darkAqua), over: base)
-                XCTAssertGreaterThan(fill.r - hover.r, 3.0 / 255, "\(name) 上 \(tintName) 与悬停")
+                XCTAssertGreaterThan((fill.b - fill.r) - (hover.b - hover.r), 40.0 / 255, "\(name) 上 \(tintName) 与悬停")
             }
         }
     }
