@@ -128,6 +128,8 @@ public class UDInputView: NSView {
     private let labelView = UDInputView.makeCaption(size: 11, color: UD.text3)
     private let errorView = UDInputView.makeCaption(size: 10.5, color: UD.danger)
     private var wantsFocus = false
+    /// 见 `UDKeyLoop`；没排过时 Tab 走系统默认。
+    var keyLoop: UDKeyLoop.Loop?
 
     init(label: String?, errorMessage: String?, showsFocusRing: Bool) {
         self.label = label
@@ -230,6 +232,43 @@ public class UDInputView: NSView {
         // 折行高度取决于宽度，宽度变了要重报。
         for caption in [labelView, errorView] where caption.preferredMaxLayoutWidth != bounds.width {
             caption.preferredMaxLayoutWidth = bounds.width
+        }
+    }
+}
+
+/// Tab 键顺序。
+///
+/// 放在 SwiftUI 里（`NSViewRepresentable`）的 AppKit 视图，窗口不会替它们排 Tab 顺序，按 Tab 会跳出去；
+/// 界面建好后把要走的控件按顺序传进来，首尾自动相接。整窗都是 AppKit 时一般不用调。
+///
+/// 输入框自己记着前后是谁，不靠 `nextKeyView`：窗口在视图增减时会重算那条链，把排好的顺序冲掉。
+@MainActor
+public enum UDKeyLoop {
+    /// 按钮这类平时不接收 Tab 的控件也可以列进来：只有打开「键盘导航」时才会停在上面。
+    public static func connect(_ views: [NSView]) {
+        let loop = Loop(views)
+        for (index, view) in views.enumerated() {
+            (view as? UDInputView)?.keyLoop = loop
+            view.nextKeyView = views[(index + 1) % views.count]
+        }
+    }
+
+    final class Loop {
+        private let views: [Weak]
+        private struct Weak { weak var view: NSView? }
+
+        init(_ views: [NSView]) { self.views = views.map { Weak(view: $0) } }
+
+        /// 从 `view` 往后（或往前）走到下一个能接收键盘的控件；转一圈都没有返回 false。
+        func move(from view: UDInputView, forward: Bool) -> Bool {
+            guard let start = views.firstIndex(where: { $0.view === view }) else { return false }
+            for step in 1..<views.count {
+                let index = (start + (forward ? step : views.count - step)) % views.count
+                guard let next = views[index].view else { continue }
+                let target = (next as? UDInputView)?.responder ?? next
+                if target.canBecomeKeyView, view.window?.makeFirstResponder(target) == true { return true }
+            }
+            return false
         }
     }
 }

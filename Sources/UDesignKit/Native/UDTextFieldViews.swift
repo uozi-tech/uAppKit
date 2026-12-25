@@ -287,6 +287,9 @@ final class UDLineInput: NSView, NSTextFieldDelegate {
                 return true
             }
             return owner?.pressButton(withKey: "\u{1b}") ?? false
+        case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+            guard let owner, let loop = owner.keyLoop else { return false }
+            return loop.move(from: owner, forward: selector == #selector(NSResponder.insertTab(_:)))
         default:
             return false
         }

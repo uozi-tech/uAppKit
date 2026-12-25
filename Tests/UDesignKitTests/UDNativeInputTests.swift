@@ -173,6 +173,29 @@ final class UDNativeInputTests: XCTestCase {
         XCTAssertTrue(field.isFocused)
     }
 
+    func testTabFollowsGivenOrderAndSurvivesReveal() throws {
+        let name = UDTextFieldView(), password = UDTextFieldView(text: "x", isSecure: true, revealable: true)
+        let off = UDTextFieldView(), last = UDSearchFieldView()
+        off.isEnabled = false
+        // 摆放顺序和 Tab 顺序故意不同。
+        let window = host([last, password, off, name])
+        UDKeyLoop.connect([name, password, off, last])
+        func tab(back: Bool = false) throws {
+            let editor = try editor(of: window)
+            editor.doCommand(by: back ? #selector(NSResponder.insertBacktab(_:)) : #selector(NSResponder.insertTab(_:)))
+        }
+        name.focus()
+        try tab()
+        XCTAssertTrue(password.isFocused)
+        try XCTUnwrap(password.box.subviews.compactMap { $0 as? NSButton }.first).performClick(nil)
+        try tab()
+        XCTAssertTrue(last.isFocused, "禁用的输入框应跳过，显隐切换后顺序也不该断")
+        try tab()
+        XCTAssertTrue(name.isFocused, "首尾没有相接")
+        try tab(back: true)
+        XCTAssertTrue(last.isFocused)
+    }
+
     // MARK: - 回车与 esc
 
     func testReturnAndEscapeCallHandlersAndKeepFocus() throws {

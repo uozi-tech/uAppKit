@@ -78,7 +78,26 @@ SwiftUI 会自己处理的伸缩，AppKit 要靠约束和优先级。每迁完�
 - **从右到左**：用 `leading` / `trailing` 约束，不用 `left` / `right`；控件内部已按 `userInterfaceLayoutDirection` 镜像。
 - **深浅色**：写进 `CALayer` 的 `cgColor` 不会自己变，在 `viewDidChangeEffectiveAppearance` 里重设。
 
+- **文字和按钮同一行**：旁边的文字抗压要比按钮更低（`.defaultLow`）。两边都是 490 时，长路径会把按钮挤没。
+
 控件自身由 `UDNativeAdaptiveLayoutTests` 和 `UDNativeInputTests` 看住。
+
+## 界面外壳还是 SwiftUI 时
+
+一个界面往往先迁内容、后迁外壳，中间靠 `NSViewRepresentable` 接起来。uGit「新建仓库」弹窗试迁时踩到的：
+
+- **量高途中不能碰内层的 `NSHostingView`。** AppKit 内容里若还留着 SwiftUI 组件，`sizeThatFits` 里不要调
+  `layoutSubtreeIfNeeded()`，会重入 SwiftUI 的更新，直接 abort。只取 `fittingSize`，内层组件设
+  `sizingOptions = []` 并写死高度。
+- **`layout()` 里不要直接 `invalidateIntrinsicContentSize()`。** 高度对不上会让窗口反复布局，直到 AppKit 抛
+  「needing another Update Constraints」。放到下一轮，而且只在和上次报出去的尺寸不同时才做。
+- **SwiftUI 会拿几种宽度来试**，最后一次不一定是采用的那个，量完要把约束恢复成当前宽度。
+- **Tab 顺序**要自己排：`UDKeyLoop.connect([name, description, saveButton])`。
+
+## 截图对照
+
+`cacheDisplay` 截的图不能当真：SwiftUI 的文字按屏幕倍率栅格化，1 倍屏上导成 2 倍图会糊；`NSTextField` 的半透明文字会被
+画两遍，看着偏深。要看真实效果，截窗口合成后的画面。
 
 ## 改配色时
 
