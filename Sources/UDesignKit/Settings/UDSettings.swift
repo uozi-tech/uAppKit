@@ -94,7 +94,7 @@ public enum UDSettingsMetrics {
     /// 行内标题与说明之间。
     public static let textGap: CGFloat = 4
     /// 卡片上下再留一点，首末行到描边的距离接近左右内边距。
-    static let cardPadding: CGFloat = 4
+    public static let cardPadding: CGFloat = 4
     /// 子项缩进。
     public static let nestedIndent: CGFloat = 24
     /// 列表行图标方块边长。
