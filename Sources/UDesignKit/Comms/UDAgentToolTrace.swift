@@ -59,7 +59,7 @@ public struct UDAgentToolTrace: View {
                 }
                 if let result {
                     Text(Self.truncated(result, length: resolvedLength))
-                        .font(UD.mono(11))
+                        .udTextStyle(.metric)
                         .foregroundStyle(status == .failed ? UD.danger : UD.text2)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -68,7 +68,7 @@ public struct UDAgentToolTrace: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, expanded ? 10 : 6)
+        .padding(.vertical, expanded ? 10 : 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background { RoundedRectangle(cornerRadius: UD.Radius.md).fill(expanded ? UD.panelHi : Color.clear) }
         .overlay {
@@ -87,14 +87,14 @@ public struct UDAgentToolTrace: View {
     private var argumentsBody: some View {
         if arguments.utf8.count <= Self.displayCap {
             Text(arguments)
-                .font(UD.mono(10.5))
+                .udTextStyle(.metric)
                 .foregroundStyle(UD.text3)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // 参数与结果是 JSON / 工具输出：从右到左的界面语言下也左起。
                 .environment(\.layoutDirection, .leftToRight)
         } else {
-            UDLongText(text: arguments, fontSize: 10.5, color: UD.text3, maxHeight: Self.argumentsMaxHeight)
+            UDLongText(text: arguments, fontSize: UDTextStyle.metric.size, color: UD.text3, maxHeight: Self.argumentsMaxHeight)
         }
     }
 
@@ -112,20 +112,20 @@ public struct UDAgentToolTrace: View {
         HStack(spacing: 6) {
             statusGlyph
             Text(name)
-                .font(UD.mono(10.5, weight: .semibold))
-                .foregroundStyle(status == .failed ? UD.danger : UD.text)
+                .udTextStyle(.metric)
+                .foregroundStyle(status == .failed ? UD.danger : UD.text2)
             if !expanded, !arguments.isEmpty, arguments != "{}" {
                 Text(arguments.udSingleLineHead)
-                    .font(UD.mono(10))
-                    .foregroundStyle(UD.text4)
+                    .udTextStyle(.metric)
+                    .foregroundStyle(UD.text3)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             Spacer(minLength: 4)
             if let resultLength {
                 Text(resultLabel(resultLength))
-                    .font(UD.font(9.5))
-                    .foregroundStyle(UD.text4)
+                    .udTextStyle(.label)
+                    .foregroundStyle(UD.text3)
             }
             // `chevron.forward`：收起时朝「前」（从右到左的界面语言下朝左），转 90° 朝下。
             // `rotationEffect` 在 RTL 下自己也镜像，两种方向都不用分支；`chevron.right` 在 RTL 下不镜像。

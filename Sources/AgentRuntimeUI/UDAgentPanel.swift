@@ -87,13 +87,16 @@ public struct UDAgentPanel<Context: Sendable, Message: View, ToolCard: View, Hea
 
     public var body: some View {
         let items = session.transcriptItems
+        let continued = AgentTranscriptSpacing.continuedToolRows(items)
         VStack(spacing: 0) {
             header()
-            UDAgentTranscript(rows: items, resetToken: items.first?.id) { item in
+            UDAgentTranscript(rows: items, spacing: AgentTranscriptSpacing.withinGroup, insets: AgentTranscriptSpacing.insets,
+                              resetToken: items.first?.id) { item in
                 // 固定包一层：行内 `switch` 的分支不进 ForEach 元素的结构身份，LazyVStack 才走快路径。
                 VStack(alignment: .leading, spacing: 0) {
                     row(item)
                 }
+                .padding(.top, continued.contains(item.id) ? 0 : AgentTranscriptSpacing.beforeGroup)
             } footer: {
                 // 独立成视图：流式文字（每 50ms）与状态行只让这一小块重算，不带着整个面板重折消息流。
                 UDAgentPanelFooter(session: session, approvals: approvals, message: message)
@@ -125,17 +128,21 @@ public struct UDAgentPanel<Context: Sendable, Message: View, ToolCard: View, Hea
             HStack {
                 Spacer(minLength: 40)
                 Text(text)
-                    .font(UD.font(12.5))
+                    .udTextStyle(.reading)
                     .foregroundStyle(UD.text)
                     .textSelection(.enabled)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
+                    .padding(.vertical, 8)
                     .background(UD.accentTint, in: RoundedRectangle(cornerRadius: 11))
             }
         case .assistant(let content, let calls):
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: UD.Space.sm) {
                 if let content { message(content, false) }
-                ForEach(calls) { call in toolCard(call) }
+                if !calls.isEmpty {
+                    VStack(alignment: .leading, spacing: AgentTranscriptSpacing.withinGroup) {
+                        ForEach(calls) { call in toolCard(call) }
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case .orphanToolResult(_, let content, let isError):
@@ -348,6 +355,11 @@ struct UDAgentPanelFooter<Context: Sendable, Message: View>: View {
     let message: (String, Bool) -> Message
 
     var body: some View {
+        content.padding(.top, AgentTranscriptSpacing.beforeGroup)
+    }
+
+    @ViewBuilder
+    private var content: some View {
         if let streaming = session.streamingText, !streaming.isEmpty {
             message(streaming, true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -367,11 +379,11 @@ struct UDAgentPanelFooter<Context: Sendable, Message: View>: View {
             case .busy(let label):
                 HStack(spacing: 7) {
                     ProgressView().controlSize(.small)
-                    Text(label).font(UD.font(11.5)).foregroundStyle(UD.text3)
+                    Text(label).udTextStyle(.note).foregroundStyle(UD.text3)
                 }
             case .error(let message):
                 Text(message)
-                    .font(UD.font(11.5))
+                    .udTextStyle(.note)
                     .foregroundStyle(UD.danger)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -392,6 +404,9 @@ public struct UDAgentPlainMessage: View, Equatable {
 
     public var body: some View {
         UDAgentMessageText(text: text)
+            // 末行后面不带行距；上下补齐，单行时的高度才等于 `UDTextStyle.reading.line`。
+            .padding(.top, (UDTextStyle.reading.extraLeading / 2).rounded(.down))
+            .padding(.bottom, (UDTextStyle.reading.extraLeading / 2).rounded(.up))
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 

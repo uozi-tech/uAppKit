@@ -86,11 +86,10 @@ struct UDAgentIncrementalMarkdown {
 
     // MARK: - 样式
 
-    private static let size: CGFloat = 12.5
-    private static let body = NSFont.systemFont(ofSize: size)
-    private static let code = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
-    /// 行距 3，行高与 SwiftUI `Text` 同值。
-    static let lineSpacing: CGFloat = 3
+    private static let body = UDTextStyle.reading.nsFont
+    private static let code = NSFont.monospacedSystemFont(ofSize: UDTextStyle.readingCodeSize, weight: .regular)
+    /// 加上字体自身的行高正好是 `UDTextStyle.reading.line`，与 SwiftUI 侧的 `udTextStyle(.reading)` 同值。
+    static let lineSpacing = UDTextStyle.reading.extraLeading
     private static let paragraph: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = lineSpacing
@@ -109,7 +108,7 @@ struct UDAgentIncrementalMarkdown {
             if intent.contains(.stronglyEmphasized) { traits.insert(.bold) }
             if intent.contains(.emphasized) { traits.insert(.italic) }
             if !traits.isEmpty {
-                font = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(traits), size: size) ?? font
+                font = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(traits), size: font.pointSize) ?? font
             }
             var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]
             if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
@@ -203,8 +202,7 @@ final class UDAgentMessageTextView: NSTextView {
         guard let layout = textLayoutManager else { return frame.height }
         if frame.width != width { setFrameSize(NSSize(width: width, height: frame.height)) }
         layout.ensureLayout(for: layout.documentRange)
-        // 最后一行后面也带着行距，`Text` 没有。
-        let height = max(0, ceil(layout.usageBoundsForTextContainer.maxY - UDAgentIncrementalMarkdown.lineSpacing))
+        let height = max(0, ceil(layout.usageBoundsForTextContainer.maxY))
         measured = (width, height)
         return height
     }

@@ -79,7 +79,7 @@ private struct HistoryList: View {
         VStack(spacing: 0) {
             if entries.isEmpty {
                 Text(emptyTitle)
-                    .font(UD.font(12))
+                    .udTextStyle(.note)
                     .foregroundStyle(UD.text3)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 18)
@@ -101,7 +101,7 @@ private struct HistoryList: View {
             } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "plus").font(.system(size: 11))
-                    Text(newTitle).font(UD.font(12))
+                    Text(newTitle).udTextStyle(.note)
                     Spacer()
                 }
                 .foregroundStyle(UD.text2)
@@ -133,18 +133,18 @@ private struct HistoryList: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text(session.title.isEmpty ? String(localized: "新对话", bundle: ModuleBundle.bundle, comment: "还没有标题的对话") : session.title)
-                            .font(UD.font(12.5, weight: isActive ? .medium : .regular))
+                            .udTextStyle(isActive ? .emphasis : .body)
                             .foregroundStyle(isActive ? UD.text : UD.text2)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Text(entry.relativeTime)
-                            .font(UD.font(10))
+                            .udTextStyle(.label)
                             .foregroundStyle(UD.text3)
                     }
                     let preview = previews.map { $0[entry.id] ?? "" } ?? " "
                     if !preview.isEmpty {
                         Text(verbatim: preview)
-                            .font(UD.font(11))
+                            .udTextStyle(.label)
                             .foregroundStyle(UD.text3)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)

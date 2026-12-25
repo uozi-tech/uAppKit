@@ -61,11 +61,10 @@ public struct UDAgentEmptyState: View {
                 .accessibilityHidden(true)
 
                 Text(title)
-                    .font(UD.font(16, weight: .semibold))
+                    .udTextStyle(.section)
                     .foregroundStyle(UD.text)
                 Text(message)
-                    .font(UD.font(12.5))
-                    .lineSpacing(3)
+                    .udTextStyle(.body)
                     .foregroundStyle(UD.text3)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -78,7 +77,7 @@ public struct UDAgentEmptyState: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(UD.text3)
                             Text(capability.title)
-                                .font(UD.font(9.5, weight: .medium))
+                                .udTextStyle(.label)
                                 .foregroundStyle(UD.text3)
                                 .lineLimit(1)
                         }
@@ -90,7 +89,7 @@ public struct UDAgentEmptyState: View {
             if !suggestions.isEmpty {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(suggestionsTitle)
-                        .font(UD.font(10.5, weight: .medium))
+                        .udTextStyle(.label)
                         .foregroundStyle(UD.text4)
                     ForEach(suggestions, id: \.self) { suggestion in
                         Button { onSuggestion(suggestion) } label: {
@@ -99,7 +98,7 @@ public struct UDAgentEmptyState: View {
                                     .font(.system(size: 9, weight: .semibold))
                                     .foregroundStyle(UD.accentInk)
                                 Text(suggestion)
-                                    .font(UD.font(12))
+                                    .udTextStyle(.note)
                                     .foregroundStyle(UD.text2)
                                     .lineLimit(1)
                                 Spacer(minLength: 0)
