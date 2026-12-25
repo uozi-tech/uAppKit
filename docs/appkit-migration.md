@@ -21,6 +21,22 @@
 | `UDSlider` | `UDSliderView` | `onChange(Double)` |
 | `UDStepper` | `UDStepperView` | `onChange(Value)` |
 
+## 第二批：输入框
+
+| SwiftUI | AppKit | 用户操作的回调 |
+|---|---|---|
+| `UDTextField` | `UDTextFieldView` | `onChange(String)`、`onSubmit`、`onCancel`、`onFocusChange(Bool)` |
+| `UDSearchField` | `UDSearchFieldView` | 同上 |
+| `UDTextArea` | `UDTextAreaView` | `onChange(String)`、`onCancel`、`onFocusChange(Bool)` |
+
+- **中文输入法**：组字期间 `text` 和 `onChange` 都不变，选定候选词后一次给出结果；期间写回旧值不会打断组字。
+- **焦点**：`autoFocus: true` → 调 `focus()`，还没进窗口也可以先调；`@FocusState` → `isFocused` / `onFocusChange`。
+  点输入框外面照旧退出编辑。
+- **回车与 esc**：没设 `onSubmit` / `onCancel` 时，会按下窗口里 `keyEquivalent` 为回车 / esc 的按钮，对话框不用另外接线。
+- **宽高**：宽度一律由约束决定（`UDSearchField(width:)` 改成自己加宽度约束）；多行框的高度随内容在 `minHeight`...`maxHeight` 间变。
+
+## 颜色和字体
+
 颜色和字体用 `UDNSColor` / `UDNSFont`，没有收进去的颜色写 `NSColor(UD.xxx)`。
 
 ## 写法
@@ -56,16 +72,17 @@ SwiftUI 会自己处理的伸缩，AppKit 要靠约束和优先级。每迁完�
 
 - **窗口拖窄**：带文字的控件横向抗压是 490，低于窗口保持大小的 500，所以先截断文字、不会顶住窗口。
   自己加的 `NSTextField` 也要调低，默认的 750 会让窗口拖不窄。
-- **长文字与多语言**：不要写死宽度。勾选框文字折行、高度跟着变；按钮、胶囊、分段截断；分段宽度不够时先压最长的几段。
+- **长文字与多语言**：不要写死宽度。勾选框文字折行、高度跟着变；按钮、胶囊、分段截断；分段宽度不够时先压最长的几段；
+  搜索框很窄时先收起「⌘ K」提示。
 - **文案变化**：改 `title` / `options` / `hint` / `isLoading` 后控件会重报尺寸，外层不要缓存旧的 frame。
 - **从右到左**：用 `leading` / `trailing` 约束，不用 `left` / `right`；控件内部已按 `userInterfaceLayoutDirection` 镜像。
 - **深浅色**：写进 `CALayer` 的 `cgColor` 不会自己变，在 `viewDidChangeEffectiveAppearance` 里重设。
 
-控件自身由 `UDNativeAdaptiveLayoutTests` 看住。
+控件自身由 `UDNativeAdaptiveLayoutTests` 和 `UDNativeInputTests` 看住。
 
 ## 改配色时
 
-两版共用 `Controls/UDControlPalette.swift`，只改这一处。尺寸由 `UDNativeControlsTests.testSizesMatchSwiftUIVersions` 看住：
+两版共用 `Controls/UDControlPalette.swift`，只改这一处。尺寸由 `UDNativeControlsTests` 和 `UDNativeInputTests` 里的 `testSizesMatchSwiftUIVersions` 看住：
 新旧两版混排在同一界面时不会错位。
 
 SwiftUI 版没有做成原生控件的外壳（`NSViewRepresentable`）：各 app 有几十处按钮挂着 `.keyboardShortcut`，
@@ -73,7 +90,6 @@ SwiftUI 的快捷键只认自己的 `Button`，换壳后这些快捷键可能失
 
 ## 后续批次
 
-1. 输入框、搜索框、多行输入
-2. 菜单、下拉、弹窗
-3. 设置页原语、侧栏行、徽标与进度
-4. AI 面板、分屏标签
+1. 菜单、下拉、弹窗
+2. 设置页原语、侧栏行、徽标与进度
+3. AI 面板、分屏标签

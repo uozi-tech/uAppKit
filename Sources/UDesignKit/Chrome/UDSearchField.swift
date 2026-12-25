@@ -70,17 +70,17 @@ public struct UDSearchField: View {
         .background {
             // 暗：白 6% 填充承担边界；日：白底 + `inputBorder` 细边。聚焦不换底色。
             RoundedRectangle(cornerRadius: UD.Radius.md) // 8
-                .fill(UD.inputFill)
+                .fill(UDInputPalette.background(enabled: true))
         }
         .overlay {
             // 闲置 `inputBorder`（暗夜透明）；聚焦 = accent 描边（始终有，`showsFocusRing` 只管外圈柔环）。
             RoundedRectangle(cornerRadius: UD.Radius.md)
-                .strokeBorder(focused ? UD.accentLine : UD.inputBorder, lineWidth: 1)
+                .strokeBorder(UDInputPalette.border(focused: focused, hasError: false), lineWidth: 1)
         }
         .overlay {
             // 聚焦焦点环：3pt 柔环（强调色 13%）。`showsFocusRing: false`（浮层里）不画，accent 描边照样有。
             RoundedRectangle(cornerRadius: UD.Radius.md)
-                .stroke(UD.accentInk.opacity(showsFocusRing && focused ? 0.13 : 0), lineWidth: 3)
+                .stroke(UDInputPalette.ring(focused: focused, hasError: false, shown: showsFocusRing), lineWidth: 3)
         }
         .udDismissFocusOnOutsideClick($focused)
         .onAppear { focused = autoFocus }

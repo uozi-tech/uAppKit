@@ -21,30 +21,13 @@ struct UDPlainTextEditor: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
-        scroll.drawsBackground = false
-        scroll.borderType = .noBorder
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-
-        let editor = NSTextView(usingTextLayoutManager: true)
-        editor.isRichText = false
-        editor.allowsUndo = true
-        editor.drawsBackground = false
-        editor.textContainerInset = .zero
-        editor.isVerticallyResizable = true
-        editor.isHorizontallyResizable = false
-        editor.autoresizingMask = [.width]
-        editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        editor.textContainer?.widthTracksTextView = true
-        editor.textColor = NSColor(UD.text)
+        let (scroll, editor) = UDEditorTextView.makeScrollable()
         editor.delegate = context.coordinator
-        scroll.documentView = editor
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard let editor = scroll.documentView as? NSTextView else { return }
+        guard let editor = scroll.documentView as? UDEditorTextView else { return }
         let coordinator = context.coordinator
         coordinator.parent = self
         if editor.font != font { editor.font = font }
@@ -77,16 +60,10 @@ struct UDPlainTextEditor: NSViewRepresentable {
 
         init(_ parent: UDPlainTextEditor) { self.parent = parent }
 
-        func pushIfChanged(_ text: String, to editor: NSTextView) {
+        func pushIfChanged(_ text: String, to editor: UDEditorTextView) {
             guard text != synced else { return }
             synced = text
-            let caretWasAtEnd = NSMaxRange(editor.selectedRange()) >= (editor.string as NSString).length
-            let caret = editor.selectedRange().location
-            editor.string = text
-            // 撤销栈里记的是旧文字的范围，留着会撤出错位的内容。
-            editor.undoManager?.removeAllActions(withTarget: editor.textStorage as Any)
-            let end = (text as NSString).length
-            editor.setSelectedRange(NSRange(location: caretWasAtEnd ? end : min(caret, end), length: 0))
+            editor.replaceText(text)
         }
 
         func textDidChange(_ notification: Notification) {
@@ -94,6 +71,63 @@ struct UDPlainTextEditor: NSViewRepresentable {
             synced = editor.string
             parent.text = synced
         }
+    }
+}
+
+/// 多行编辑区的文本视图，SwiftUI 版（`UDPlainTextEditor`）和 AppKit 版（`UDTextAreaView`）共用。
+final class UDEditorTextView: NSTextView {
+    var onFocusChange: ((Bool) -> Void)?
+    /// 输入法组字的内容变了。组字期间不发 `textDidChange`，占位文字得靠它及时让开。
+    var onCompositionChange: (() -> Void)?
+
+    static func makeScrollable() -> (NSScrollView, UDEditorTextView) {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+
+        let editor = UDEditorTextView(usingTextLayoutManager: true)
+        editor.isRichText = false
+        editor.allowsUndo = true
+        editor.drawsBackground = false
+        editor.textContainerInset = .zero
+        editor.isVerticallyResizable = true
+        editor.isHorizontallyResizable = false
+        editor.autoresizingMask = [.width]
+        editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        editor.textContainer?.widthTracksTextView = true
+        editor.textColor = NSColor(UD.text)
+        scroll.documentView = editor
+        return (scroll, editor)
+    }
+
+    /// 代码换掉全文：光标原来在末尾就留在末尾，否则尽量留在原位。
+    func replaceText(_ text: String) {
+        let caretWasAtEnd = NSMaxRange(selectedRange()) >= (string as NSString).length
+        let caret = selectedRange().location
+        string = text
+        // 撤销栈里记的是旧文字的范围，留着会撤出错位的内容。
+        undoManager?.removeAllActions(withTarget: textStorage as Any)
+        let end = (text as NSString).length
+        setSelectedRange(NSRange(location: caretWasAtEnd ? end : min(caret, end), length: 0))
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        onCompositionChange?()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocusChange?(true) }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { onFocusChange?(false) }
+        return resigned
     }
 }
 #endif

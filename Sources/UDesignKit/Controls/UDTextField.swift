@@ -90,16 +90,16 @@ public struct UDTextField: View {
             .onTapGesture { if isEnabled { focused = true } }
             .background {
                 RoundedRectangle(cornerRadius: UD.Radius.md)
-                    .fill(fieldBackground)
+                    .fill(UDInputPalette.background(enabled: isEnabled))
             }
             .overlay {
                 // 闲置 `inputBorder`（暗夜透明）；聚焦 accent / 错误红。
                 RoundedRectangle(cornerRadius: UD.Radius.md)
-                    .strokeBorder(borderColor, lineWidth: 1)
+                    .strokeBorder(UDInputPalette.border(focused: focused, hasError: hasError), lineWidth: 1)
             }
             .overlay {
                 RoundedRectangle(cornerRadius: UD.Radius.md)
-                    .stroke(ringColor, lineWidth: 3)
+                    .stroke(UDInputPalette.ring(focused: focused, hasError: hasError, shown: showsFocusRing), lineWidth: 3)
             }
             .udDismissFocusOnOutsideClick($focused)
             .opacity(isEnabled ? 1 : 0.55)
@@ -155,30 +155,6 @@ public struct UDTextField: View {
             await Task.yield()
             focused = true
         }
-    }
-
-    /// 禁用态输入底。提成常量而非在 body 里现调 `UD.dyn`——理由见 `UD.dyn` 的注释。
-    private static let disabledBg = UD.dyn(.white(0.02), .black(0.025))
-
-    private var fieldBackground: Color {
-        if !isEnabled {
-            return Self.disabledBg
-        }
-        return UD.inputFill   // 暗：白 6% 填充承担边界；日：白底 + `inputBorder` 细边
-    }
-
-    private var borderColor: Color {
-        if hasError { return UD.danger }
-        if focused { return UD.accentLine }
-        return UD.inputBorder   // 闲置：日间细边、暗夜透明（占位防跳动）
-    }
-
-    /// 聚焦 / 错误焦点环：3pt 柔环（强调色 13% / 错误 12%）；`showsFocusRing == false` 时不画。
-    private var ringColor: Color {
-        guard showsFocusRing else { return .clear }
-        if hasError { return UD.danger.opacity(0.12) }
-        if focused { return UD.accentInk.opacity(0.13) }
-        return Color.clear
     }
 }
 
