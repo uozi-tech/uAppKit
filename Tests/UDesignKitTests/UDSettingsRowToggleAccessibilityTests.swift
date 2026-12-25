@@ -12,6 +12,11 @@ import XCTest
 /// uTable 的 AX 审计里这类开关都报无名按钮。
 @MainActor
 final class UDSettingsRowToggleAccessibilityTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        MainActor.assumeIsolated { UDAccessibilityTestSupport.enableAccessibilityTree() }
+    }
+
     private let title = "允许外部 agent 连接"
 
     private func nodes(in root: NSObject, depth: Int = 0) -> [NSObject] {

@@ -8,6 +8,11 @@ import XCTest
 /// 两页这类）时，带着动画会淡入淡出叠影，放在锚定浮层里还会因窗口先改尺寸而被截断几帧。
 @MainActor
 final class UDSegmentedTransactionTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        MainActor.assumeIsolated { UDAccessibilityTestSupport.enableAccessibilityTree() }
+    }
+
     private final class Recorder {
         var animated: [Bool] = []
     }

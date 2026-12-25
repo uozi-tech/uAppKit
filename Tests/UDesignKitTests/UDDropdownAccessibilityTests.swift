@@ -12,6 +12,11 @@ import XCTest
 /// 鼠标点触发器不被 `.anchoredPanel` 当成「点外关闭」由 `UDAnchoredPanelEventsTests` 守。
 @MainActor
 final class UDDropdownAccessibilityTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        MainActor.assumeIsolated { UDAccessibilityTestSupport.enableAccessibilityTree() }
+    }
+
     private func nodes(in root: NSObject, depth: Int = 0) -> [NSObject] {
         guard depth < 40 else { return [] }
         let children = (root.value(forKey: "accessibilityChildren") as? [NSObject]) ?? []

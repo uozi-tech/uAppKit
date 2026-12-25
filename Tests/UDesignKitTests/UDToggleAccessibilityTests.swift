@@ -8,6 +8,11 @@ import XCTest
 /// 按下（AX 默认动作）就拨动绑定。以前它只是一个没名字的「按钮」，VoiceOver 听不出状态。
 @MainActor
 final class UDToggleAccessibilityTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        MainActor.assumeIsolated { UDAccessibilityTestSupport.enableAccessibilityTree() }
+    }
+
     private func nodes(in root: NSObject, depth: Int = 0) -> [NSObject] {
         guard depth < 40 else { return [] }
         let children = (root.value(forKey: "accessibilityChildren") as? [NSObject]) ?? []

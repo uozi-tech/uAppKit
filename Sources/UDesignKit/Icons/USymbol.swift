@@ -306,6 +306,12 @@ public enum USymbolMetrics {
         return (rect, CGFloat(coverage) / 255 / (scale * scale))
     }
 
+    /// `nsFontWeight` 的反向，原生控件拿 `NSFont.Weight` 查度量用。
+    static func fontWeight(_ w: NSFont.Weight) -> Font.Weight {
+        let all: [Font.Weight] = [.ultraLight, .thin, .light, .medium, .semibold, .bold, .heavy, .black]
+        return all.first { nsFontWeight($0) == w } ?? .regular
+    }
+
     private static func nsFontWeight(_ w: Font.Weight) -> NSFont.Weight {
         switch w {
         case .ultraLight: .ultraLight

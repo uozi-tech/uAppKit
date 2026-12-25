@@ -75,11 +75,6 @@ private struct SegmentLabel: View {
     let font: Font
     @State private var hovering = false
 
-    /// 未选中段的 hover 底。提成常量而非在 body 里现调 `UD.dyn`——理由见 `UD.dyn` 的注释。
-    private static let hoverBg = UD.dyn(.white(0.05), .black(0.05))
-    /// 选中段的底：日间白色浮起、暗夜提亮一档，都不带色相。
-    private static let selectedBg = UD.dyn(.white(0.13), .white(1.0))
-
     public var body: some View {
         Text(label)
             .font(font)
@@ -93,11 +88,11 @@ private struct SegmentLabel: View {
                 if selected {
                     // 选中段 = 中性浮起底 + 一点接触阴影（不带色相、无内高光）。
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Self.selectedBg)
+                        .fill(UDSegmentedPalette.selected)
                         .shadow(color: .black.opacity(0.08), radius: 1, x: 0, y: 0.5)
                 } else if hovering {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Self.hoverBg)
+                        .fill(UDSegmentedPalette.hover)
                 }
             }
             .contentShape(Rectangle())

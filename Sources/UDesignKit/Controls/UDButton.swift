@@ -23,9 +23,7 @@ import UIKit
 /// 纯展示组件，只读 `UD` token + 普通值输入，不依赖任何 domain model。
 public struct UDButton: View {
     /// 按钮风格。
-    public enum Style {
-        case primary, secondary, ghost, danger, link
-    }
+    public typealias Style = UDButtonKind
 
     let title: String
     var style: Style = .primary
@@ -60,16 +58,6 @@ public struct UDButton: View {
         self.action = action
     }
 
-    /// 转子颜色随风格取按钮的基准文本色（circular `ProgressView` 走 `.tint`）。
-    private var spinnerTint: Color {
-        switch style {
-        case .primary: return UD.actionInk
-        case .link: return UD.accentInk
-        case .secondary, .ghost: return UD.text2
-        case .danger: return UD.danger
-        }
-    }
-
     public var body: some View {
         // 进行中只拦鼠标（`allowsHitTesting`）不够：`.keyboardShortcut(.defaultAction)` 的回车、
         // 全键盘操控的空格、VoiceOver 的按下都不走命中测试，会把「提交」再触发一遍。
@@ -79,7 +67,7 @@ public struct UDButton: View {
                 if isLoading {
                     // 对辅助功能藏起来：不藏的话整个按钮的 AX 角色会变成「忙碌指示器」，
                     // 进行中的按钮在 VoiceOver 里不再是按钮。进行中的语义由调用方切换的文案（「创建中…」）表达。
-                    ProgressView().controlSize(.mini).scaleEffect(0.7).tint(spinnerTint)
+                    ProgressView().controlSize(.mini).scaleEffect(0.7).tint(style.spinnerTint)
                         .accessibilityHidden(true)
                 } else if let systemImage {
                     Image(systemName: systemImage)
@@ -129,88 +117,34 @@ private struct UDButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let c = colors(pressed: configuration.isPressed)
+        let c = style.palette(enabled: isEnabled, hovering: hovering, pressed: configuration.isPressed)
         return Group {
             if style == .link {
                 // 紧凑透明文字链：无底、无固定高，只切文本色。
                 configuration.label
                     .font(UD.font(11.5, weight: .medium))
-                    .foregroundStyle(c.text)
+                    .foregroundStyle(c.foreground)
                     .padding(.horizontal, 2)
                     .padding(.vertical, 2)
             } else {
                 configuration.label
                     .font(UD.control)
-                    .foregroundStyle(c.text)
+                    .foregroundStyle(c.foreground)
                     .frame(height: height)
                     .padding(.horizontal, 14)
                     .frame(maxWidth: fillsWidth ? .infinity : nil)
                     .background {
                         RoundedRectangle(cornerRadius: UD.Radius.md, style: .continuous)
-                            .fill(c.bg)
+                            .fill(c.background)
                     }
                     .overlay {
                         RoundedRectangle(cornerRadius: UD.Radius.md, style: .continuous)
-                            .strokeBorder(c.border, lineWidth: 1)
+                            .strokeBorder(.clear, lineWidth: 1)
                     }
             }
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-    }
-
-    // MARK: 配色映射（深 vs 浅 不同）
-
-    private struct Palette {
-        var bg: Color
-        var border: Color
-        var text: Color
-    }
-
-    /// 解析当前视觉态配色。优先级：禁用 → 按下(active) → 悬停 → 默认；
-    /// v2「填充即边界」：两主题同构，全部 tint / 淡灰填充，`border` 恒为 `.clear`
-    /// （描边槽位保留作 1pt 透明占位，防状态切换布局跳动）。
-    private func colors(pressed: Bool) -> Palette {
-        let hover = hovering && isEnabled
-        let down = pressed && isEnabled
-
-        switch style {
-        case .primary:
-            guard isEnabled else {
-                return Palette(bg: UD.actionFillDisabled, border: .clear,
-                               text: UD.actionInk.opacity(0.45))
-            }
-            let bg: Color = down ? UD.actionFillPressed
-                                 : (hover ? UD.actionFillHover : UD.actionFill)
-            return Palette(bg: bg, border: .clear, text: UD.actionInk)
-
-        case .secondary, .ghost:
-            // 次按钮 / 幽灵：调色板 button2 三态填充、无边。
-            guard isEnabled else {
-                return Palette(bg: UD.uw03, border: .clear, text: UD.text4)
-            }
-            if down {
-                return Palette(bg: UD.button2Pressed, border: .clear, text: UD.text)
-            }
-            return Palette(bg: hover ? UD.button2Hover : UD.button2, border: .clear,
-                           text: hover ? UD.text : UD.text2)
-
-        case .danger:
-            guard isEnabled else {
-                return Palette(bg: UD.danger.opacity(0.07), border: .clear,
-                               text: UD.danger.opacity(0.45))
-            }
-            let bg = (hover || down) ? UD.danger.opacity(0.22) : UD.danger.opacity(0.14)
-            return Palette(bg: bg, border: .clear, text: (hover || down) ? UD.dangerHover : UD.danger)
-
-        case .link:
-            // 透明文字链：无底无边，accent 文字；禁用 text4，按下略降透明。
-            guard isEnabled else {
-                return Palette(bg: .clear, border: .clear, text: UD.text4)
-            }
-            return Palette(bg: .clear, border: .clear,
-                           text: down ? UD.accentInk.opacity(0.7) : UD.accentInk)
-        }
     }
 }
 
@@ -223,7 +157,7 @@ private struct UDButtonStyle: ButtonStyle {
 /// 密码框 26 / 翻页 32）。仅切底色与文本，无位移、无投影。
 public struct UDIconButton: View {
     /// 图标钮风格。
-    public enum Style { case plain, filled, bordered, danger }
+    public typealias Style = UDIconButtonKind
 
     let systemImage: String
     var size: CGFloat = 28
@@ -254,7 +188,7 @@ public struct UDIconButton: View {
         Button(action: action) {
             // 图标框比字号大 1pt：`xmark` / `plus` 这类本来就小的不动，`eye` / `doc.on.doc`
             // 这类宽或高的收进框里，并按墨迹居中（见 `USymbol`）。
-            let pt: CGFloat = size <= 20 ? 10 : 12
+            let pt = UDIconButtonKind.glyphPointSize(size: size)
             UDSpinningIcon(isSpinning: isSpinning, anchor: Self.rotationAnchor(systemImage, weight: weight)) {
                 USymbol(systemImage, size: pt, weight: weight, box: pt + 1)
             }
@@ -450,56 +384,13 @@ extension UDSpinningIconHost: NSViewRepresentable {
     }
 }
 
-/// Core Animation 旋转承载视图：把 `pivotView` 原点放在旋转轴心 `(px, py)`，子 `NSHostingView`
-/// 反向偏移 `(-px, -py)`，让 AppKit 固定为 `(0, 0)` 的 `layer.anchorPoint` 正好落在轴心上。
-final class UDSpinningContainerView<Content: View>: NSView {
-    static var animationKey: String { "udesignkit.spin" }
-
-    let pivotView = NSView(frame: .zero)
+/// SwiftUI 图标的旋转承载视图：在 `UDSpinningHostView` 里放一个 `NSHostingView`。
+final class UDSpinningContainerView<Content: View>: UDSpinningHostView {
     private let hosting: NSHostingView<UDSpinningIconContent<Content>>
-    private var anchor: UnitPoint = .center
-    private var period: TimeInterval = 1
-    private var spinStart: Date?
-    private var stopAt: Date?
-    private var lastSyncedSize: CGSize = .zero
-    private var lastSyncedAnchor: UnitPoint?
 
     fileprivate init(rootView: UDSpinningIconContent<Content>) {
-        self.hosting = NSHostingView(rootView: rootView)
-        super.init(frame: .zero)
-        wantsLayer = true
-        clipsToBounds = false
-        layer?.masksToBounds = false
-
-        pivotView.wantsLayer = true
-        pivotView.clipsToBounds = false
-        pivotView.layer?.masksToBounds = false
-
-        hosting.wantsLayer = true
-        hosting.clipsToBounds = false
-        hosting.layer?.masksToBounds = false
-        hosting.layer?.backgroundColor = nil
-
-        pivotView.addSubview(hosting)
-        addSubview(pivotView)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("UDSpinningContainerView 不从 nib 加载") }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func layout() {
-        super.layout()
-        syncPivotGeometry()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        // 重新入树时 CA 可能把脱离 layer tree 的动画摘掉，补挂一次。
-        if window != nil, spinStart != nil, pivotView.layer?.animation(forKey: Self.animationKey) == nil {
-            applyAnimation()
-        }
+        hosting = NSHostingView(rootView: rootView)
+        super.init(content: hosting)
     }
 
     fileprivate func configure(
@@ -510,71 +401,7 @@ final class UDSpinningContainerView<Content: View>: NSView {
         period: TimeInterval
     ) {
         hosting.rootView = rootView
-        let anchorChanged = self.anchor != anchor
-        let timingChanged = self.spinStart != spinStart || self.stopAt != stopAt || self.period != period
-        self.anchor = anchor
-        self.period = period
-        if anchorChanged {
-            syncPivotGeometry()
-        }
-        if timingChanged {
-            self.spinStart = spinStart
-            self.stopAt = stopAt
-            applyAnimation()
-        }
-    }
-
-    func tearDown() {
-        pivotView.layer?.removeAnimation(forKey: Self.animationKey)
-        spinStart = nil
-        stopAt = nil
-    }
-
-    private func syncPivotGeometry() {
-        let size = bounds.size
-        guard size.width > 0, size.height > 0 else { return }
-        guard size != lastSyncedSize || anchor != lastSyncedAnchor else { return }
-        lastSyncedSize = size
-        lastSyncedAnchor = anchor
-        // AppKit 非翻转坐标系（y 向上）：SwiftUI 左上原点 anchor.y 映射到 (1 - anchor.y)。
-        let px = size.width * anchor.x
-        let py = size.height * (1 - anchor.y)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        pivotView.frame = NSRect(x: px, y: py, width: size.width, height: size.height)
-        hosting.frame = NSRect(x: -px, y: -py, width: size.width, height: size.height)
-        CATransaction.commit()
-    }
-
-    private func applyAnimation() {
-        guard let layer = pivotView.layer, let spinStart else { return }
-        layer.removeAnimation(forKey: Self.animationKey)
-        let direction: Double = -1   // AppKit 非翻转坐标系：顺时针为负角度
-        let now = Date()
-        let anim = CABasicAnimation(keyPath: "transform.rotation.z")
-        anim.timingFunction = CAMediaTimingFunction(name: .linear)
-        anim.isRemovedOnCompletion = false
-
-        if let stopAt {
-            let remaining = max(stopAt.timeIntervalSince(now), 0)
-            guard remaining > 0.001 else { return }
-            let endAngle = direction * 2 * Double.pi
-            let startAngle = endAngle - direction * (remaining / period) * 2 * Double.pi
-            anim.fromValue = startAngle
-            anim.toValue = endAngle
-            anim.duration = remaining
-            anim.repeatCount = 1
-            anim.fillMode = .forwards
-        } else {
-            let elapsed = max(now.timeIntervalSince(spinStart), 0)
-            let fraction = (elapsed / period).truncatingRemainder(dividingBy: 1)
-            let startAngle = direction * fraction * 2 * Double.pi
-            anim.fromValue = startAngle
-            anim.toValue = startAngle + direction * 2 * Double.pi
-            anim.duration = period
-            anim.repeatCount = .infinity
-        }
-        layer.add(anim, forKey: Self.animationKey)
+        configure(anchor: anchor, spinStart: spinStart, stopAt: stopAt, period: period)
     }
 }
 #elseif canImport(UIKit)
@@ -728,52 +555,22 @@ private struct UDIconButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let down = configuration.isPressed && isEnabled
-        let hover = hovering && isEnabled
-        let c = colors(hover: hover, down: down)
-        let radius: CGFloat = size >= 30 ? UD.Radius.md : UD.Radius.sm
+        let c = style.palette(enabled: isEnabled, hovering: hovering, pressed: configuration.isPressed)
+        let radius = UDIconButtonKind.cornerRadius(size: size)
         return configuration.label
-            .font(.system(size: size <= 20 ? 10 : 12))
-            .foregroundStyle(c.text)
-            .environment(\.udIconForegroundColor, c.text)
+            .font(.system(size: UDIconButtonKind.glyphPointSize(size: size)))
+            .foregroundStyle(c.foreground)
+            .environment(\.udIconForegroundColor, c.foreground)
             .frame(width: size, height: size)
             .background {
-                RoundedRectangle(cornerRadius: radius, style: .continuous).fill(c.bg)
+                RoundedRectangle(cornerRadius: radius, style: .continuous).fill(c.background)
             }
             .overlay {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(c.border, lineWidth: 1)
+                    .strokeBorder(.clear, lineWidth: 1)
             }
             .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .onHover { hovering = $0 }
-    }
-
-    private struct Palette { var bg: Color; var border: Color; var text: Color }
-
-    /// plain 按下底。提成常量而非在 body 里现调 `UD.dyn`——理由见 `UD.dyn` 的注释。
-    private static let plainDownBg = UD.dyn(.white(0.12), .black(0.10))
-
-    private func colors(hover: Bool, down: Bool) -> Palette {
-        switch style {
-        case .plain:
-            let text: Color = !isEnabled ? UD.text4 : ((hover || down) ? UD.text : UD.text3)
-            let bg: Color = down ? Self.plainDownBg
-                                 : (hover ? UD.panelHover : .clear)
-            return Palette(bg: bg, border: .clear, text: text)
-        case .filled:
-            guard isEnabled else { return Palette(bg: UD.actionFillDisabled, border: .clear, text: UD.actionInk.opacity(0.45)) }
-            let bg: Color = down ? UD.actionFillPressed : (hover ? UD.actionFillHover : UD.actionFill)
-            return Palette(bg: bg, border: .clear, text: UD.actionInk)
-        case .bordered:
-            let text: Color = !isEnabled ? UD.text4 : ((hover || down) ? UD.text : UD.text2)
-            let bg: Color = down ? UD.button2Pressed : (hover ? UD.button2Hover : UD.button2)
-            return Palette(bg: bg, border: .clear, text: text)
-        case .danger:
-            guard isEnabled else { return Palette(bg: .clear, border: .clear, text: UD.text4) }
-            let bg: Color = (hover || down) ? UD.danger.opacity(0.14) : .clear
-            let text: Color = (hover || down) ? UD.danger : UD.text3
-            return Palette(bg: bg, border: .clear, text: text)
-        }
     }
 }
 

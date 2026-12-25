@@ -9,6 +9,14 @@ import UPaneTree
 /// 分隔条 AppKit 拖拽几何、实时拖放零重求隔离、窗口缩放零重求与焦点细粒度隔离的回归测试。
 @MainActor
 final class UPaneSplitterAndLiveResizeTests: XCTestCase {
+    /// 机器上没有辅助功能客户端时 SwiftUI 不生成 AX 树（Mac Studio 就没有），测试里自己打开。
+    override class func setUp() {
+        super.setUp()
+        MainActor.assumeIsolated {
+            NSApplication.shared.accessibilitySetValue(true, forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
+        }
+    }
+
 
     // MARK: - 辅助夹具
 

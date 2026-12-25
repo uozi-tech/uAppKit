@@ -13,6 +13,14 @@ import XCTest
 /// - 分隔条：一根读得出占比、按「增加 / 减少」挪动的滑杆。
 @MainActor
 final class UPaneGroupsAccessibilityTests: XCTestCase {
+    /// 机器上没有辅助功能客户端时 SwiftUI 不生成 AX 树（Mac Studio 就没有），测试里自己打开。
+    override class func setUp() {
+        super.setUp()
+        MainActor.assumeIsolated {
+            NSApplication.shared.accessibilitySetValue(true, forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
+        }
+    }
+
 
     // MARK: AX 树
 

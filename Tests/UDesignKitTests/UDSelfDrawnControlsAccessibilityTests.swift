@@ -11,6 +11,11 @@ import XCTest
 /// 会失败（按下触发器后不弹浮层，与本文件无关，单跑通过），XCTest 按类名字母序执行。
 @MainActor
 final class UDSelfDrawnControlsAccessibilityTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        MainActor.assumeIsolated { UDAccessibilityTestSupport.enableAccessibilityTree() }
+    }
+
     // MARK: - AX 树工具
 
     private func nodes(in root: NSObject, depth: Int = 0) -> [NSObject] {

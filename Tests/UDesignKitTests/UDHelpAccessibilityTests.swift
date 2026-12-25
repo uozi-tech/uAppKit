@@ -9,6 +9,11 @@ import XCTest
 /// （uTable 升 2.1.5 后在标题栏「开启只读模式」的 UDGlyphButton 上报的问题。）
 @MainActor
 final class UDHelpAccessibilityTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        MainActor.assumeIsolated { UDAccessibilityTestSupport.enableAccessibilityTree() }
+    }
+
     private func nodes(in root: NSObject, depth: Int = 0) -> [NSObject] {
         guard depth < 40 else { return [] }
         let children = (root.value(forKey: "accessibilityChildren") as? [NSObject]) ?? []

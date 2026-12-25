@@ -1,0 +1,79 @@
+# 从 SwiftUI 迁到 AppKit
+
+三个 app 的界面要逐步改成 AppKit（iOS 用 UIKit）实现。`UDesignKit` 先提供原生控件，各 app 按界面迁移；
+迁移期间 SwiftUI 版控件的 API 和行为不变，全部迁完再删。
+
+## 第一批：按钮与选择类控件
+
+都在 `Sources/UDesignKit/Native/`，仅 macOS。
+
+| SwiftUI | AppKit | 用户操作的回调 |
+|---|---|---|
+| `UDButton` | `UDButtonView` | `onPress` |
+| `UDIconButton` | `UDIconButtonView` | `onPress` |
+| `UDRefreshButton` | `UDRefreshButtonView` | `onPress`（刷新中不触发） |
+| `UDGlyphButton` | `UDGlyphButtonView` | `onPress` |
+| `UDToggle` | `UDToggleView` | `onChange(Bool)` |
+| `UDCheckbox` | `UDCheckboxView` | `onChange(Bool)` |
+| `UDTriCheckbox` | `UDTriCheckboxView` | `onPress`，下一个状态由调用方写回 `triState` |
+| `UDPillToggle` | `UDPillToggleView` | `onPress`，结果由调用方写回 `isOn` |
+| `UDSegmented` | `UDSegmentedView` | `onChange(Value)` |
+| `UDSlider` | `UDSliderView` | `onChange(Double)` |
+| `UDStepper` | `UDStepperView` | `onChange(Value)` |
+
+颜色和字体用 `UDNSColor` / `UDNSFont`，没有收进去的颜色写 `NSColor(UD.xxx)`。
+
+## 写法
+
+```swift
+let save = UDButtonView("保存") { [weak self] in self?.model.save() }
+save.keyEquivalent = "\r"
+
+let darkMode = UDToggleView(accessibilityName: "深色模式") { [weak self] in self?.model.darkMode = $0 }
+
+// 代替 SwiftUI 的自动刷新：读到的 @Observable 属性变了就重跑。持有它才有效。
+observation = UDObservation { [weak self] in
+    guard let self else { return }
+    darkMode.isOn = model.darkMode
+    save.isEnabled = model.canSave
+}
+```
+
+和 SwiftUI 版的差别：
+
+- **没有 Binding。** 代码给 `isOn` / `selection` / `value` 赋值只更新界面，不触发回调，所以上面这种双向写法不会来回触发。
+- **快捷键**：`.keyboardShortcut(.defaultAction)` → `keyEquivalent = "\r"`，`.cancelAction` → `"\u{1b}"`，
+  带修饰键的再设 `keyEquivalentModifierMask`。
+- **禁用**：`.disabled(true)` → `isEnabled = false`。SwiftUI 会往下传给整棵子树，AppKit 要逐个设。
+- **强调色**：`tint` 为 nil 时跟随用户选的强调色；SwiftUI 版的默认值是固定蓝。
+- **读屏名字**：SwiftUI 版在 `UDSettingsRow` 里会自动取行标题，原生版要自己传 `accessibilityName` 或调 `setAccessibilityLabel(_:)`。
+  分段控件对读屏是单选按钮组（SwiftUI 版是一组按钮），界面测试按 `radioButtons` 找。
+- **尺寸**：控件有 `intrinsicContentSize`，放进 `NSStackView` 或约束即可；整宽按钮传 `fillsWidth: true` 再约束左右两边。
+
+## 自适应
+
+SwiftUI 会自己处理的伸缩，AppKit 要靠约束和优先级。每迁完一个界面都检查一遍（在 Mac Studio 上跑）：
+
+- **窗口拖窄**：带文字的控件横向抗压是 490，低于窗口保持大小的 500，所以先截断文字、不会顶住窗口。
+  自己加的 `NSTextField` 也要调低，默认的 750 会让窗口拖不窄。
+- **长文字与多语言**：不要写死宽度。勾选框文字折行、高度跟着变；按钮、胶囊、分段截断；分段宽度不够时先压最长的几段。
+- **文案变化**：改 `title` / `options` / `hint` / `isLoading` 后控件会重报尺寸，外层不要缓存旧的 frame。
+- **从右到左**：用 `leading` / `trailing` 约束，不用 `left` / `right`；控件内部已按 `userInterfaceLayoutDirection` 镜像。
+- **深浅色**：写进 `CALayer` 的 `cgColor` 不会自己变，在 `viewDidChangeEffectiveAppearance` 里重设。
+
+控件自身由 `UDNativeAdaptiveLayoutTests` 看住。
+
+## 改配色时
+
+两版共用 `Controls/UDControlPalette.swift`，只改这一处。尺寸由 `UDNativeControlsTests.testSizesMatchSwiftUIVersions` 看住：
+新旧两版混排在同一界面时不会错位。
+
+SwiftUI 版没有做成原生控件的外壳（`NSViewRepresentable`）：各 app 有几十处按钮挂着 `.keyboardShortcut`，
+SwiftUI 的快捷键只认自己的 `Button`，换壳后这些快捷键可能失灵。
+
+## 后续批次
+
+1. 输入框、搜索框、多行输入
+2. 菜单、下拉、弹窗
+3. 设置页原语、侧栏行、徽标与进度
+4. AI 面板、分屏标签

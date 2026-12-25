@@ -19,6 +19,9 @@ uTable、uTerm 与 uGit 共用的包，一个 SwiftPM 包多个产品。
 | `AgentRuntime` | 内置 agent 运行时：工具协议与注册表、审批策略 / 审批门 / 审批队列、agent 循环 `AgentRuntimeSession`、JSONL 审计、会话持久化 codec 与 `AgentChatStore`、`/` 命令匹配、Anthropic / OpenAI 兼容 provider | macOS 14+ / iOS 18+ |
 | `AgentRuntimeUI` | `UDAgentPanel`：把会话与审批队列绑到 UDesignKit 的 agent 视图（`UDAgentTranscript` / `UDAgentApprovalCard` / `UDSlashMenu` / `UDAgentEmptyState` / `UDAgentToolTrace`） | 行映射 macOS/iOS；面板 macOS 14+ |
 
+`UDesignKit` 的基础控件另有 AppKit 版（`UDButtonView`、`UDToggleView` 等，macOS），用法与从 SwiftUI 迁移的对照见
+`docs/appkit-migration.md`。
+
 内置 agent 怎么接（工具、上下文、审批策略、持久化、provider、entitlements）见
 `docs/agent-runtime.md`。
 

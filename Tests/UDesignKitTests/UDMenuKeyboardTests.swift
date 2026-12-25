@@ -8,6 +8,11 @@ import XCTest
 /// 哪些键会被截下（修饰键、别的窗口、组字中）由 `UDAnchoredPanelEventsTests` 守。
 @MainActor
 final class UDMenuKeyboardTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        MainActor.assumeIsolated { UDAccessibilityTestSupport.enableAccessibilityTree() }
+    }
+
     // MARK: - 高亮规则
 
     func testHighlightStartsOnSelectionThenFirstOrLast() {
