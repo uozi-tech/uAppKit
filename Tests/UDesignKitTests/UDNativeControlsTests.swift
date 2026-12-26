@@ -249,6 +249,7 @@ final class UDNativeControlsTests: XCTestCase {
         let plain = picker.intrinsicContentSize.width
         picker.buttonLabel = { $0 == 0 ? "空" : "忽略空白" }
         XCTAssertLessThan(picker.intrinsicContentSize.width, plain)
+        XCTAssertEqual(picker.intrinsicContentSize.width, picker.intrinsicContentSize.width.rounded(), "宽度要取整，不然文字被截成省略号")
         XCTAssertEqual(picker.accessibilityValue() as? String, "不忽略")
         picker.selection = 1
         XCTAssertEqual(picker.accessibilityValue() as? String, "忽略行尾的空白")

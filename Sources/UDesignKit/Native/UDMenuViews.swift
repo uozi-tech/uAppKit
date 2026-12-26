@@ -257,7 +257,8 @@ public final class UDPickerView<Value: Hashable>: UDNativeButton {
     private var chevronSize: CGSize { UDNativeDrawing.symbolSize("chevron.up.chevron.down", size: 9, weight: .semibold) }
 
     override var contentSize: CGSize {
-        CGSize(width: UDPanelNativeStyle.textWidth(currentLabel, font: labelFont) + spacing + chevronSize.width + padding * 2,
+        // 带小数的宽度按像素取整后会比文字窄，短文字就只剩省略号。
+        CGSize(width: (UDPanelNativeStyle.textWidth(currentLabel, font: labelFont) + spacing + chevronSize.width + padding * 2).rounded(.up),
                height: visualHeight)
     }
 
