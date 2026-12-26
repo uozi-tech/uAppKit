@@ -240,4 +240,45 @@ public final class UDGlyphButtonView: UDNativeButton {
                              center: CGPoint(x: bounds.midX, y: bounds.midY))
     }
 }
+
+/// 图标导航轨里的一格：选中 = 实心符号 + 强调色 + 选中底；未选中 = 描边符号，悬停才有底。
+///
+/// `title` 是读屏名字；带快捷键的悬停提示用 `toolTip` 给。
+public final class UDRailButtonView: UDNativeButton {
+    public var isSelected: Bool {
+        didSet {
+            guard isSelected != oldValue else { return }
+            setAccessibilitySelected(isSelected)
+            refresh()
+        }
+    }
+
+    private let symbol: String
+    private let selectedSymbol: String
+
+    public init(_ title: String, symbol: String, selectedSymbol: String? = nil, isSelected: Bool = false, onPress: (() -> Void)? = nil) {
+        self.symbol = symbol
+        self.selectedSymbol = selectedSymbol ?? symbol
+        self.isSelected = isSelected
+        super.init()
+        self.onPress = onPress
+        setAccessibilityLabel(title)
+        setAccessibilitySelected(isSelected)
+        for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] { setContentCompressionResistancePriority(.required, for: axis) }
+    }
+
+    private static var side: CGFloat { UD.Layout.railButton }
+
+    override var contentSize: CGSize { CGSize(width: Self.side, height: Self.side) }
+    override var shapePath: CGPath {
+        UDNativeDrawing.roundedPath(CGRect(x: bounds.midX - Self.side / 2, y: bounds.midY - Self.side / 2, width: Self.side, height: Self.side), radius: 8)
+    }
+
+    override func drawContent() {
+        if isEnabled, isSelected || showsHover { UDNativeDrawing.fill(shapePath, NSColor(isSelected ? UD.rowSelected : UD.panelHover)) }
+        let color = !isEnabled ? UD.text4 : isSelected ? UD.accentInk : UD.text3
+        UDNativeDrawing.boxedSymbol(isSelected ? selectedSymbol : symbol, size: 15, weight: .regular, box: 17, color: NSColor(color),
+                                          center: CGPoint(x: bounds.midX, y: bounds.midY))
+    }
+}
 #endif

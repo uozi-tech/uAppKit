@@ -129,6 +129,19 @@ final class UDNativeSettingsTests: XCTestCase {
         XCTAssertLessThan(chip.frame.width, chip.intrinsicContentSize.width)
     }
 
+    func testRailButtonKeepsSizeAndReportsSelection() {
+        var presses = 0
+        let button = UDRailButtonView("历史", symbol: "clock", selectedSymbol: "clock.fill") { presses += 1 }
+        XCTAssertEqual(button.intrinsicContentSize, NSSize(width: UD.Layout.railButton, height: UD.Layout.railButton))
+        XCTAssertEqual(button.accessibilityLabel(), "历史")
+        button.isSelected = true
+        XCTAssertTrue(button.isAccessibilitySelected())
+        button.performClick(nil)
+        button.isEnabled = false
+        button.performClick(nil)
+        XCTAssertEqual(presses, 1)
+    }
+
     func testSidebarRowFillsWidthAndReportsState() {
         var presses = 0
         let row = UDSidebarRowView("Production", systemImage: "server.rack", count: 12, isSelected: true) { presses += 1 }

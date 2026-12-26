@@ -83,6 +83,9 @@ private struct UDSettingsCardModifier: ViewModifier {
 public enum UDSettingsLine {
     /// 卡片描边 = 全局描边。
     public nonisolated static let card = UD.border
+
+    @available(*, deprecated, message: "卡片行间不再画分隔线")
+    public nonisolated static let row = UD.dyn(.white(0.065), .black(0.045))
 }
 
 /// 设置页的尺寸常量。
