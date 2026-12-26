@@ -353,5 +353,33 @@ final class UDNativeOverlayTests: XCTestCase {
         split.isSpinning = true
         split.isSpinning = false
     }
+
+    func testDropdownPanelFitsContentFollowsHeightAndCloses() throws {
+        let window = makeWindow()
+        let row = UDPanelActionView("添加仓库…", systemImage: "plus", shortcut: "⌘O")
+        let extra = UDPanelActionView("扫描", systemImage: "magnifyingglass")
+        let panel = UDDropdownPanel(width: 320) { _ in UDDialogStack.group([UDTextFieldView(), row, extra], spacing: 0) }
+        var changes: [Bool] = []
+        panel.onOpenChange = { changes.append($0) }
+        let trigger = UDDropdownTriggerView("repo", systemImage: "folder", shortcut: "⌘K")
+        trigger.onPress = { panel.toggle(from: trigger) }
+        window.contentView!.addSubview(trigger)
+        trigger.frame = NSRect(origin: NSPoint(x: 20, y: 100), size: trigger.intrinsicContentSize)
+        trigger.performClick(nil)
+        let child = try XCTUnwrap(window.childWindows?.first)
+        XCTAssertEqual(child.frame.width, 320 + UDPanelHost.inset * 2, accuracy: 0.5)
+        XCTAssertEqual(row.frame.width, 320, accuracy: 0.5)
+        let before = child.frame.height
+        extra.isHidden = true
+        let deadline = Date(timeIntervalSinceNow: 3)
+        while child.frame.height > before - 29, Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+        XCTAssertEqual(child.frame.height, before - 30, accuracy: 1, "内容变矮后面板没跟上")
+        trigger.performClick(nil)
+        XCTAssertFalse(panel.isOpen)
+        trigger.performClick(nil)
+        trigger.removeFromSuperview()
+        XCTAssertFalse(panel.isOpen, "锚点离开窗口后应收起")
+        XCTAssertEqual(changes, [true, false, true, false])
+    }
 }
 #endif

@@ -103,8 +103,7 @@ public final class UDDropdownMenu {
     public var isOpen: Bool { host.isPresented }
 
     private let host = UDPanelHost()
-    private var tracker: PassthroughAnchorView?
-    private var observers: [NSObjectProtocol] = []
+    private var tracker: UDPanelAnchorTracker?
 
     /// - Parameter alignment: `.leading` 和按钮左边对齐、向右展开；按钮贴着右边（设置行行尾）时用 `.trailing`。
     ///   离屏幕边缘太近时会自动推回屏幕内。
@@ -135,34 +134,15 @@ public final class UDDropdownMenu {
             return (surface, NSSize(width: size.width + UDPanelHost.inset * 2, height: size.height + UDPanelHost.inset * 2))
         }
         guard isOpen else { return }
-        follow(anchor)
+        tracker = UDPanelAnchorTracker(anchor, onMove: { [weak self] in self?.host.reposition() }, onLeave: { [weak self] in self?.close() })
         onOpenChange?(true)
     }
 
     public func close() {
         guard isOpen else { return }
         host.close()
-        observers.forEach(NotificationCenter.default.removeObserver)
-        observers = []
-        tracker?.onMoveToWindow = nil
-        tracker?.removeFromSuperview()
         tracker = nil
         onOpenChange?(false)
-    }
-
-    /// 锚点移动、窗口改大小时跟上（窗口移动时子窗口自己跟着走）；锚点离开窗口时收起，靠放在它里面的一个看不见的视图得知。
-    private func follow(_ anchor: NSView) {
-        let view = PassthroughAnchorView(frame: anchor.bounds)
-        view.autoresizingMask = [.width, .height]
-        anchor.addSubview(view)
-        anchor.postsFrameChangedNotifications = true
-        for (name, object) in [(NSView.frameDidChangeNotification, anchor as AnyObject), (NSWindow.didResizeNotification, anchor.window as AnyObject)] {
-            observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) { [weak self] _ in
-                MainActor.assumeIsolated { self?.host.reposition() }
-            })
-        }
-        view.onMoveToWindow = { [weak self, weak view] in if view?.window == nil { self?.close() } }
-        tracker = view
     }
 }
 
