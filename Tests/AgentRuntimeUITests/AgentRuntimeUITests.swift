@@ -310,7 +310,7 @@ final class AgentRuntimeUITests: XCTestCase {
     #endif
 }
 
-private struct AskTool: AgentTool {
+struct AskTool: AgentTool {
     var schema: AgentToolSchema { AgentToolSchema(name: "ask", description: "", parametersJSON: "{}") }
     func approvalRequirement(arguments: String) -> AgentToolApprovalRequirement { .ask(subject: "do it") }
     func run(arguments: String, context: Int) async throws -> AgentToolResult { AgentToolResult(content: "ran") }
@@ -347,7 +347,7 @@ private final class MultiToolProvider: AgentLLMProvider, @unchecked Sendable {
     }
 }
 
-private final class PanelProvider: AgentLLMProvider, @unchecked Sendable {
+final class PanelProvider: AgentLLMProvider, @unchecked Sendable {
     private let lock = NSLock()
     private var calls = 0
 

@@ -83,6 +83,10 @@ let modal = UDModalView(content: content, width: 400) { … }
 
 分屏区域用 `UPaneGroupView`（对应 `UPaneGroupArea`，同一个 `UPaneGroupsModel`）：`content` 对每个标签只调一次，返回的视图跟着标签走，分屏、换组只改位置；切到后台的面板是隐藏的。面板自己观察数据，自己让内容能压窄。单独的分隔条用 `UPaneSplitterView`。
 
+助手面板用 `AgentRuntimeUI` 的 `UDAgentPanelView`（对应 `UDAgentPanel`，同一个会话对象）：标题栏由 app 自己放在上面，输入区工具栏放 `UDComposerModelMenuView` 和 `UDComposerEffortMenuView`，历史对话用 `UDAgentHistoryButton`。助手文字的画法用 `makeMessage` 换，视图实现 `UDAgentMessageRendering`：流式输出时会反复收到越来越长的全文，高度用自动布局撑出来。只要其中一块时可以单独用 `UDAgentTranscriptView`、`UDAgentComposerView`、`UDAgentToolTraceView`、`UDAgentApprovalCardView`。
+
+用 `cacheDisplay` / `layer.render` 截的图里，深色下 `NSTextField` 的半透明文字会偏亮（文字被画了两遍），屏幕上没有这个问题，对照颜色时别被它误导。
+
 一段观察里会建子视图或调外面给的闭包时，用 `UDObservation(reading:apply:)`：只跟踪 `reading` 里读到的属性。
 
 放任意内容的下拉面板用 `UDDropdownPanel`，触发器用 `UDDropdownTriggerView`，面板里的动作行用 `UDPanelActionView`。

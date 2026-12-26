@@ -126,16 +126,7 @@ struct UDAgentMessageText: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> UDAgentMessageTextView {
-        let view = UDAgentMessageTextView(usingTextLayoutManager: true)
-        view.isEditable = false
-        view.isSelectable = true
-        view.drawsBackground = false
-        view.textContainerInset = .zero
-        view.textContainer?.lineFragmentPadding = 0
-        view.textContainer?.widthTracksTextView = true
-        view.isVerticallyResizable = false
-        view.isHorizontallyResizable = false
-        view.linkTextAttributes = [.foregroundColor: NSColor.controlAccentColor, .cursor: NSCursor.pointingHand]
+        let view = UDAgentMessageTextView.make()
         view.delegate = context.coordinator
         return view
     }
@@ -168,6 +159,20 @@ struct UDAgentMessageText: NSViewRepresentable {
 final class UDAgentMessageTextView: NSTextView {
     private var markdown = UDAgentIncrementalMarkdown()
     private var measured: (width: CGFloat, height: CGFloat)?
+
+    static func make() -> UDAgentMessageTextView {
+        let view = UDAgentMessageTextView(usingTextLayoutManager: true)
+        view.isEditable = false
+        view.isSelectable = true
+        view.drawsBackground = false
+        view.textContainerInset = .zero
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = true
+        view.isVerticallyResizable = false
+        view.isHorizontallyResizable = false
+        view.linkTextAttributes = [.foregroundColor: NSColor.controlAccentColor, .cursor: NSCursor.pointingHand]
+        return view
+    }
 
     func show(_ text: String) {
         guard let edit = markdown.update(to: text), let storage = textStorage else { return }
