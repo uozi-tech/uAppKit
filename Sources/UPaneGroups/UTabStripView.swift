@@ -331,13 +331,7 @@ final class UTabChipView: NSView, NSDraggingSource {
     private static let gap: CGFloat = 7
     private static let dotSize: CGFloat = 6
 
-    private var icon: UIconRef? {
-        switch content.icon {
-        case .glyph(let glyph): .glyph(glyph)
-        case .system(let name): .sf(name)
-        case .none: nil
-        }
-    }
+    private var icon: UIconRef? { content.icon.ref }
 
     /// 符号按字号画、宽度随符号（同 SwiftUI 版）；自绘图标是正方形。
     private func iconWidth(_ icon: UIconRef) -> CGFloat {

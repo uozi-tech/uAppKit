@@ -81,6 +81,10 @@ let modal = UDModalView(content: content, width: 400) { … }
 
 窗口标签条、编辑组标签条用 `UPaneGroups` 的 `UTabStripView`（对应 `UWindowTabStrip`）：标签用 `show(_:activeTabID:)` 给，样子由 `descriptor` 逐枚求值，右键菜单给 `NSMenu`；跨窗口拖标签时各条共用一份 `UPaneDragState`。
 
+分屏区域用 `UPaneGroupView`（对应 `UPaneGroupArea`，同一个 `UPaneGroupsModel`）：`content` 对每个标签只调一次，返回的视图跟着标签走，分屏、换组只改位置；切到后台的面板是隐藏的。面板自己观察数据，自己让内容能压窄。单独的分隔条用 `UPaneSplitterView`。
+
+一段观察里会建子视图或调外面给的闭包时，用 `UDObservation(reading:apply:)`：只跟踪 `reading` 里读到的属性。
+
 放任意内容的下拉面板用 `UDDropdownPanel`，触发器用 `UDDropdownTriggerView`，面板里的动作行用 `UDPanelActionView`。
 多行输入框要在框内底部放工具条时设 `UDTextAreaView.footer`；`UDDropdownMenu` 开着时会跟着 `items` 里读到的数据更新。
 

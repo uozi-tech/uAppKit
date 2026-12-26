@@ -7,6 +7,14 @@ public enum UPaneTabIcon: Sendable, Hashable {
     case glyph(UIconGlyph)
     case system(String)
     case none
+
+    var ref: UIconRef? {
+        switch self {
+        case .glyph(let glyph): .glyph(glyph)
+        case .system(let name): .sf(name)
+        case .none: nil
+        }
+    }
 }
 
 /// 一个标签在标签条上怎么画。由调用方按标签算出。

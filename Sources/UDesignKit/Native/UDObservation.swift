@@ -17,18 +17,24 @@ import Observation
 /// `apply` 被这个对象强引用，闭包里要 `[weak self]`。
 @MainActor
 public final class UDObservation {
-    private var apply: (@MainActor () -> Void)?
+    private var pass: (@MainActor (_ onChange: @escaping @Sendable () -> Void) -> Void)?
 
     public init(_ apply: @escaping @MainActor () -> Void) {
-        self.apply = apply
+        pass = { withObservationTracking(apply, onChange: $0) }
         run()
     }
 
-    public func cancel() { apply = nil }
+    /// 只跟踪 `read` 里读到的属性，`apply` 里读什么都不算。`apply` 会建子视图、调外面给的闭包时用这个：
+    /// 不然那些代码顺手读到的属性一变，这里也跟着重跑。
+    public init<Value>(reading read: @escaping @MainActor () -> Value, apply: @escaping @MainActor (Value) -> Void) {
+        pass = { apply(withObservationTracking(read, onChange: $0)) }
+        run()
+    }
+
+    public func cancel() { pass = nil }
 
     private func run() {
-        guard let apply else { return }
-        withObservationTracking(apply) { [weak self] in
+        pass? { [weak self] in
             // `onChange` 在写入之前触发，这里读到的还是旧值，所以推到下一轮再取。
             DispatchQueue.main.async { self?.run() }
         }
