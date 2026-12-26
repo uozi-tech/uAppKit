@@ -193,14 +193,8 @@ public final class UDSettingsRowView: NSView {
         }
         if let trailing { views.append(trailing) }
         let row = UDDialogStack.row(views, spacing: icon == nil ? 16 : 12)
-        row.edgeInsets = NSEdgeInsets(top: UDSettingsMetrics.rowPadding, left: UDSettingsMetrics.rowInset,
-                                      bottom: UDSettingsMetrics.rowPadding, right: UDSettingsMetrics.rowInset)
-        if isNested {
-            row.edgeInsets.left += UDSettingsMetrics.nestedIndent
-            addNestedMark()
-        }
-        embed(row)
-        heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        if isNested { addNestedMark() }
+        embedRow(row, leading: isNested ? UDSettingsMetrics.nestedIndent : 0)
         if let trailing, trailing is NSControl || trailing.isAccessibilityElement(),
            ["", label].contains(trailing.accessibilityLabel() ?? "") {
             trailing.setAccessibilityLabel(label)
@@ -230,16 +224,7 @@ extension UDSettingsRowView {
 public final class UDSettingsBlockView: NSView {
     public init(_ content: NSView) {
         super.init(frame: .zero)
-        content.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(content)
-        let (inset, padding) = (UDSettingsMetrics.rowInset, UDSettingsMetrics.rowPadding)
-        NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
-            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
-            content.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: padding),
-            content.centerYAnchor.constraint(equalTo: centerYAnchor),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-        ])
+        embedRow(content)
     }
 
     @available(*, unavailable)
@@ -268,10 +253,7 @@ public final class UDSettingsListRowView: NSView {
         let text = UDDialogStack.group(lines, spacing: UDSettingsMetrics.textGap)
         text.setContentHuggingPriority(.init(1), for: .horizontal)
         let row = UDDialogStack.row([UDSettingsIconTile(icon: icon, tint: tint), text] + trailing, spacing: 12)
-        row.edgeInsets = NSEdgeInsets(top: UDSettingsMetrics.rowPadding, left: UDSettingsMetrics.rowInset,
-                                      bottom: UDSettingsMetrics.rowPadding, right: UDSettingsMetrics.rowInset)
-        embed(row)
-        heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
+        embedRow(row, minHeight: 50)
     }
 
     @available(*, unavailable)
@@ -326,9 +308,7 @@ public final class UDSettingsEmptyRowView: NSView {
         stack.orientation = .vertical
         stack.alignment = .centerX
         stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 14, left: UDSettingsMetrics.rowInset, bottom: 14, right: UDSettingsMetrics.rowInset)
-        embed(stack)
-        heightAnchor.constraint(greaterThanOrEqualToConstant: 72).isActive = true
+        embedRow(stack, padding: 14, minHeight: 72)
     }
 
     @available(*, unavailable)
@@ -361,8 +341,7 @@ public final class UDSettingsNoteView: NSView {
         label.isSelectable = true
         let row = UDDialogStack.row([UDSymbolView(Self.symbol(tone), size: 12, weight: .medium, color: NSColor(tone.color)), label], spacing: 8)
         row.alignment = .top
-        row.edgeInsets = NSEdgeInsets(top: 10, left: UDSettingsMetrics.rowInset, bottom: 10, right: UDSettingsMetrics.rowInset)
-        embed(row)
+        embedRow(row, minHeight: 0)
     }
 
     @available(*, unavailable)
@@ -426,6 +405,24 @@ extension NSView {
         NSLayoutConstraint.activate([
             child.leadingAnchor.constraint(equalTo: leadingAnchor), child.trailingAnchor.constraint(equalTo: trailingAnchor),
             child.topAnchor.constraint(equalTo: topAnchor), child.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+}
+
+private extension NSView {
+    /// 设置行的内边距：上下至少留 `padding`，内容矮时行高取 `minHeight`、内容居中。
+    /// 不用 `NSStackView.edgeInsets`：横排居中对齐时它不保证上下的留白，两行说明会顶到边。
+    func embedRow(_ content: NSView, padding: CGFloat = UDSettingsMetrics.rowPadding, leading: CGFloat = 0, minHeight: CGFloat = 44) {
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        let hugs = heightAnchor.constraint(equalTo: content.heightAnchor, constant: padding * 2)
+        hugs.priority = .init(200)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: UDSettingsMetrics.rowInset + leading),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -UDSettingsMetrics.rowInset),
+            content.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: padding),
+            content.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: minHeight), hugs,
         ])
     }
 }

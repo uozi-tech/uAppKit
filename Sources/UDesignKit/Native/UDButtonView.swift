@@ -108,7 +108,9 @@ public final class UDButtonView: UDNativeButton {
     /// 内容整体居中；宽度不够时只截标题。
     private var contentLayout: (start: CGFloat, titleWidth: CGFloat) {
         let available = max(bounds.width - horizontalPadding * 2 - accessoryWidth, 0)
-        let titleWidth = min(UDPanelNativeStyle.textWidth(title, font: textFont), available)
+        let natural = UDPanelNativeStyle.textWidth(title, font: textFont)
+        // 图标宽度带小数，加减之后可能差一点点；按差一点点的宽度画就会平白截成「添加…」。
+        let titleWidth = available > natural - 1 ? natural : available
         return ((bounds.width - titleWidth - accessoryWidth) / 2, titleWidth)
     }
 

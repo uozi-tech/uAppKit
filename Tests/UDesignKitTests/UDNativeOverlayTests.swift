@@ -185,7 +185,9 @@ final class UDNativeOverlayTests: XCTestCase {
         ok.keyEquivalent = "\r"
         let modal = UDModalView(content: UDDialogStack(title: "提示", rows: [], footer: UDDialogStack.footer(buttons: [ok])), width: 300) {}
         _ = show(modal, in: window)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        // 焦点下一轮主循环才交过来，机器忙时一轮可能很久。
+        let deadline = Date(timeIntervalSinceNow: 3)
+        while window.firstResponder !== modal, Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
         XCTAssertTrue(window.firstResponder === modal)
         modal.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                              windowNumber: window.windowNumber, context: nil, characters: "\r",

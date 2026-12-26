@@ -57,6 +57,15 @@ final class UDNativeSettingsTests: XCTestCase {
         XCTAssertEqual(row.frame.height, wide, accuracy: 0.5)
     }
 
+    func testRowsKeepPaddingAroundWrappedText() {
+        let row = UDSettingsRowView("标题", hint: Self.long, trailing: UDToggleView())
+        _ = host(UDDialogStack.group([row, UDDialogStack.spacer()]), width: 420)
+        let content = row.subviews[0]
+        XCTAssertGreaterThanOrEqual(content.frame.minY, UDSettingsMetrics.rowPadding - 0.5)
+        XCTAssertLessThanOrEqual(content.frame.maxY, row.bounds.height - UDSettingsMetrics.rowPadding + 0.5)
+        XCTAssertGreaterThanOrEqual(content.frame.height, 18 + 4 + 34)
+    }
+
     func testHiddenRowsTakeNoSpaceAndEmptyGroupsHideTheCard() {
         let first = UDSettingsRowView("一"), second = UDSettingsRowView("二")
         let group = UDSettingsGroupView(rows: [first, second])
