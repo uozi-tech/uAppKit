@@ -21,11 +21,12 @@ public final class UDDropdownPanel {
     private let host = UDPanelHost()
     private var anchorTracker: UDPanelAnchorTracker?
 
-    public init(width: CGFloat, alignment: UDPanelAlignment = .leading, content: @escaping (UDDropdownPanel) -> NSView) {
+    /// - Parameter becomesKey: 面板里有输入框时要能接键盘；纯点选的面板传 `false`，焦点留在原窗口。
+    public init(width: CGFloat, alignment: UDPanelAlignment = .leading, becomesKey: Bool = true, content: @escaping (UDDropdownPanel) -> NSView) {
         self.width = width
         self.content = content
         host.alignment = alignment
-        host.becomesKey = true
+        host.becomesKey = becomesKey
         host.onRequestDismiss = { [weak self] in self?.close() }
     }
 
