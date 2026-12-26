@@ -23,6 +23,25 @@ public final class UDTextAreaView: UDInputView, NSTextViewDelegate {
     public var minHeight: CGFloat { didSet { updateHeight() } }
     public var maxHeight: CGFloat { didSet { updateHeight() } }
     public var onChange: ((String) -> Void)?
+    /// 框里、文字下面的一条（工具条、附加输入行），和文字共用一个外框。高度贴内容，不算进 `minHeight` / `maxHeight`；
+    /// 它自己变高变矮后调 `footerChanged()`。
+    public var footer: NSView? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            guard let footer else { return updateHeight() }
+            footer.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(footer)
+            NSLayoutConstraint.activate([
+                footer.leadingAnchor.constraint(equalTo: box.leadingAnchor), footer.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+                footer.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+            ])
+            footerChanged()
+        }
+    }
+    public func footerChanged() {
+        updateHeight()
+        box.needsLayout = true
+    }
 
     private static let inset = CGSize(width: 9, height: 10)
     /// 文本容器自带的行首行尾留白。
@@ -91,6 +110,8 @@ public final class UDTextAreaView: UDInputView, NSTextViewDelegate {
     // MARK: 布局
 
     private func layoutContent(in bounds: CGRect) {
+        var bounds = bounds
+        bounds.size.height = max(bounds.height - footerHeight, 0)
         scroll.frame = bounds.insetBy(dx: Self.inset.width, dy: Self.inset.height)
         // 标签自带 2pt 留白，往外让 2pt 才和光标对齐。
         let area = scroll.frame.insetBy(dx: Self.linePadding - 2, dy: 0)
@@ -104,13 +125,16 @@ public final class UDTextAreaView: UDInputView, NSTextViewDelegate {
         updateHeight()
     }
 
+    private var footerHeight: CGFloat { footer?.fittingSize.height ?? 0 }
+
     private func updateHeight() {
+        let extra = footerHeight
         let width = box.bounds.width - (Self.inset.width + Self.linePadding) * 2
         guard width > 0 else { return }
         let content = UDTextMeasure.height(of: editor.string, font: font, width: width, cap: maxHeight) + Self.inset.height * 2
-        let height = min(max(content, minHeight), max(maxHeight, minHeight))
+        let height = min(max(content, minHeight), max(maxHeight, minHeight)) + extra
         if heightConstraint?.constant != height { heightConstraint?.constant = height }
-        if minimumConstraint?.constant != minHeight { minimumConstraint?.constant = minHeight }
+        if minimumConstraint?.constant != minHeight + extra { minimumConstraint?.constant = minHeight + extra }
     }
 
     // MARK: 输入

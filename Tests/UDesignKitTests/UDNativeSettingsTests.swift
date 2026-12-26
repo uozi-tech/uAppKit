@@ -129,6 +129,26 @@ final class UDNativeSettingsTests: XCTestCase {
         XCTAssertLessThan(chip.frame.width, chip.intrinsicContentSize.width)
     }
 
+    func testTextAreaFooterSharesTheBoxAndAddsItsHeight() {
+        let plain = UDTextAreaView(minHeight: 56, maxHeight: 140), area = UDTextAreaView(minHeight: 56, maxHeight: 140)
+        let tool = UDIconButtonView(systemImage: "gearshape", side: 24), extra = UDIconButtonView(systemImage: "plus", side: 24)
+        extra.isHidden = true
+        area.footer = UDDialogStack.group([UDDialogStack.row([tool, UDDialogStack.spacer()]), UDDialogStack.row([extra, UDDialogStack.spacer()])], spacing: 0)
+        let window = host(UDDialogStack.group([plain, area, UDDialogStack.spacer()]), width: 300)
+        XCTAssertEqual(plain.frame.height, 56, accuracy: 0.5)
+        XCTAssertEqual(area.frame.height, 56 + 24, accuracy: 0.5)
+        area.text = String(repeating: "一行\n", count: 30)
+        window.layoutIfNeeded()
+        XCTAssertEqual(area.frame.height, 140 + 24, accuracy: 0.5)
+        extra.isHidden = false
+        extra.superview?.isHidden = false
+        area.footerChanged()
+        window.layoutIfNeeded()
+        XCTAssertEqual(area.frame.height, 140 + 48, accuracy: 0.5)
+        let text = (area.responder as? NSTextView)!.enclosingScrollView!
+        XCTAssertFalse(text.convert(text.bounds, to: area).intersects(tool.convert(tool.bounds, to: area)), "文字盖住了工具条")
+    }
+
     func testSearchFieldHeightAndIconSize() {
         let search = UDSearchFieldView(height: 26), standard = UDSearchFieldView()
         _ = host(UDDialogStack.group([search, standard, UDDialogStack.spacer()]), width: 240)
