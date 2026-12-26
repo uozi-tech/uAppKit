@@ -652,15 +652,21 @@ public struct UDSettingsNumberField: View {
 
 #if os(macOS)
 /// 下拉选择：选项多或文案长时替代一排分段控件（下拉比一排灰段轻）。macOS 专用（`UDDropdown`）。
+///
+/// 菜单默认和按钮右边对齐、向左展开，配设置行的行尾；按钮靠左放（表单里标签后面）时传 `anchor: .leading`，
+/// 不然菜单会盖住左边的标签、伸出弹窗。
 public struct UDSettingsPicker<Value: Hashable>: View {
     @Binding private var selection: Value
     private let options: [(value: Value, label: String)]
     private let menuWidth: CGFloat
+    private let anchor: UDPanelAlignment
 
-    public init(selection: Binding<Value>, options: [(value: Value, label: String)], menuWidth: CGFloat = 200) {
+    public init(selection: Binding<Value>, options: [(value: Value, label: String)], menuWidth: CGFloat = 200,
+                anchor: UDPanelAlignment = .trailing) {
         _selection = selection
         self.options = options
         self.menuWidth = menuWidth
+        self.anchor = anchor
     }
 
     private var currentLabel: String {
@@ -668,7 +674,7 @@ public struct UDSettingsPicker<Value: Hashable>: View {
     }
 
     public var body: some View {
-        UDDropdown(anchor: .trailing) { open in
+        UDDropdown(anchor: anchor == .leading ? .leading : .trailing) { open in
             HStack(spacing: 8) {
                 Text(verbatim: currentLabel)
                     .font(.system(size: 12.5))
