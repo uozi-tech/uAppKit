@@ -22,6 +22,8 @@ uTable、uTerm 与 uGit 共用的包，一个 SwiftPM 包多个产品。
 `UDesignKit` 的基础控件另有 AppKit 版（`UDButtonView`、`UDToggleView` 等，macOS），用法与从 SwiftUI 迁移的对照见
 `docs/appkit-migration.md`。
 
+文字的字号、行高、字重用 `UDTextStyle`，规则见 `docs/typography.md`。
+
 内置 agent 怎么接（工具、上下文、审批策略、持久化、provider、entitlements）见
 `docs/agent-runtime.md`。
 

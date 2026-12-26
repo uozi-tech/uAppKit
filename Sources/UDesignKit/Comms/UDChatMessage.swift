@@ -47,8 +47,7 @@ public struct UDChatMessage<Content: View>: View {
         VStack(alignment: .leading, spacing: 6) {
             if showLabel {
                 Text(isUser ? String(localized: "你", bundle: ModuleBundle.bundle, comment: "对话里用户消息的署名") : "Claude")
-                    .font(UD.font(10.5))
-                    .tracking(0.4)
+                    .udTextStyle(.label)
                     .foregroundStyle(UD.text4)
             }
 
@@ -61,8 +60,7 @@ public struct UDChatMessage<Content: View>: View {
     private var bodyContainer: some View {
         let inner = HStack(alignment: .bottom, spacing: 3) {
             content
-                .font(UD.font(12.5))
-                .lineSpacing(3)
+                .udTextStyle(.reading)
                 .foregroundStyle(bodyTextColor)
             if streaming {
                 UDStreamCaret()
@@ -129,7 +127,7 @@ public struct UDMonoTag: View {
 
     public var body: some View {
         Text(text)
-            .font(UD.mono(11.5))
+            .font(UD.mono(UDTextStyle.readingCodeSize))
             .foregroundStyle(UD.text)
             .padding(.vertical, 1)
             .padding(.horizontal, 4)
@@ -152,7 +150,7 @@ public struct UDCodeChip: View {
 
     public var body: some View {
         Text(text)
-            .font(UD.mono(11.5))
+            .udTextStyle(.code)
             .foregroundStyle(UD.text2)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, 6)

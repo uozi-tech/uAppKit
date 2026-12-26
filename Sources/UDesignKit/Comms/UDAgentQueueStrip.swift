@@ -91,14 +91,14 @@ private struct Row: View {
                 .foregroundStyle(item.sendsAtNextStep ? UD.accentInk : UD.text4)
                 .frame(width: 14)
             Text(item.text.udSingleLineHead)
-                .font(UD.font(12))
+                .udTextStyle(.note)
                 .foregroundStyle(UD.text2)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if item.sendsAtNextStep {
                 Text("下一步送达", bundle: ModuleBundle.bundle)
-                    .font(UD.font(10))
+                    .udTextStyle(.label)
                     .foregroundStyle(UD.text4)
                     .fixedSize()
             }

@@ -60,14 +60,14 @@ public struct UDAgentApprovalCard: View {
                 Image(systemName: "exclamationmark.shield")
                     .font(.system(size: 11))
                     .foregroundStyle(UD.warning)
-                Text(title).font(UD.font(11.5, weight: .semibold)).foregroundStyle(UD.text)
-                Text(toolName).font(UD.mono(10.5)).foregroundStyle(UD.text3)
+                Text(title).udTextStyle(.emphasis).foregroundStyle(UD.text)
+                Text(toolName).udTextStyle(.metric).foregroundStyle(UD.text3)
                 Spacer(minLength: 0)
             }
 
             if let reason, !reason.isEmpty {
                 Text(reason)
-                    .font(UD.font(11.5))
+                    .udTextStyle(.note)
                     .foregroundStyle(UD.text2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -78,7 +78,7 @@ public struct UDAgentApprovalCard: View {
 
             if let note, !note.isEmpty {
                 Label(note, systemImage: "info.circle")
-                    .font(UD.font(10.5))
+                    .udTextStyle(.label)
                     .foregroundStyle(UD.text3)
             }
 

@@ -48,6 +48,22 @@ final class AgentRuntimeUITests: XCTestCase {
         XCTAssertEqual(items.count, 1)
     }
 
+    /// 一条消息一个调用、连着好几条时收成一组；中间插了文字或用户消息就重新起一组。
+    func testConsecutiveToolRowsFormOneGroup() {
+        func tools(_ id: String, text: String? = nil) -> AgentTranscriptItem {
+            let call = AgentToolCallItem(call: AgentToolCall(id: id, name: "t", arguments: "{}"), result: nil, status: .pending)
+            return AgentTranscriptItem(id: UUID(), index: 0, kind: .assistant(text: text, toolCalls: [call]))
+        }
+        func item(_ kind: AgentTranscriptItem.Kind) -> AgentTranscriptItem { AgentTranscriptItem(id: UUID(), index: 0, kind: kind) }
+        let items = [
+            item(.user(text: "问")), tools("1"), tools("2"),
+            item(.orphanToolResult(toolCallID: "x", content: "", isError: false)),
+            tools("3", text: "先看日志"), tools("4"), item(.assistant(text: "结论", toolCalls: [])), tools("5"),
+        ]
+        let continued = AgentTranscriptSpacing.continuedToolRows(items)
+        XCTAssertEqual(items.map { continued.contains($0.id) }, [false, false, true, true, false, true, false, false])
+    }
+
     func testDefaultToolCardStatusMapping() {
         XCTAssertEqual(UDAgentDefaultToolCard.status(.pending), .pending)
         XCTAssertEqual(UDAgentDefaultToolCard.status(.running), .running)

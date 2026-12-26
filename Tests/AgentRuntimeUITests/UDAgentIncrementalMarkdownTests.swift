@@ -4,6 +4,7 @@ import AgentRuntime
 import AppKit
 import SwiftData
 import SwiftUI
+import UDesignKit
 import XCTest
 @testable import AgentRuntimeUI
 
@@ -69,9 +70,9 @@ final class UDAgentIncrementalMarkdownTests: XCTestCase {
             NSHostingView(rootView: view.frame(width: 320).fixedSize(horizontal: false, vertical: true)).fittingSize.height
         }
         for sample in ["一行", "两行\n第二行", "一段。\n\n又一段。", Self.reply, String(repeating: "会折行的中英文 mixed text ", count: 20)] {
-            let old = height(Text(UDAgentPlainMessage.attributed(sample)).font(.system(size: 12.5)).lineSpacing(3)
+            let old = height(Text(UDAgentPlainMessage.attributed(sample)).udTextStyle(.reading)
                 .frame(maxWidth: .infinity, alignment: .leading))
-            XCTAssertEqual(height(UDAgentPlainMessage(sample)), old, accuracy: 3, sample)
+            XCTAssertEqual(height(UDAgentPlainMessage(sample)), old, accuracy: 1, sample)
         }
     }
 

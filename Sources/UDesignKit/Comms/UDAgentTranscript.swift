@@ -213,7 +213,7 @@ public struct UDAgentTranscript<Row: Identifiable, RowContent: View, Footer: Vie
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "chevron.up").font(.system(size: 9, weight: .semibold))
-                        Text(earlierLabel(min(hidden, UDTranscriptWindow.step))).font(UD.font(11))
+                        Text(earlierLabel(min(hidden, UDTranscriptWindow.step))).udTextStyle(.label)
                     }
                     .foregroundStyle(UD.text3)
                     .padding(.horizontal, 10)

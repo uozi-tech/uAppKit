@@ -27,7 +27,7 @@ enum UDTextMeasure {
     }()
 
     /// 一行的高度，与 SwiftUI `Text` 同值：上下两截各自取整再相加（SF Mono 11 是 14，不是 13）。
-    static func lineHeight(_ font: UDNativeFont) -> CGFloat {
+    nonisolated static func lineHeight(_ font: UDNativeFont) -> CGFloat {
         font.ascender.rounded() + (-font.descender).rounded(.up) + font.leading.rounded(.up)
     }
 

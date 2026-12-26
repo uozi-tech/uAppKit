@@ -6,8 +6,8 @@ import SwiftUI
 //
 // - 页面坐在「设置面」上（`udSettingsSurface`，默认 `UD.bg`），每个分组一张与页面同底色、1pt
 //   `UD.border` 描边的卡片；卡片里不铺灰底。描边是这里唯一的分组边界，属于设计语言 v2 的描边保留例外。
-// - 卡片里一行一项，行间 1pt 淡线，左侧缩进到文字起点（列表行缩进到图标之后）。
-// - 组标题在卡片上方，长说明放卡片下方的脚注，行内说明只放一两句。
+// - 卡片里一行一项，行间不画线，靠间距分开：行内 4，行间 20 以上（`UDSettingsMetrics`）。
+// - 文字用 `UDTextStyle`（见 `docs/typography.md`）。组标题在卡片上方，长说明放卡片下方的脚注，行内说明只放一两句。
 //
 // 用法：
 //     UDSettingsScroll {
@@ -29,22 +29,13 @@ extension EnvironmentValues {
     @Entry public var udSettingsSurface: Color = UD.bg
 }
 
-/// 卡片内各行之间分隔线的左缩进与是否显示，由行自己声明（`udSettingsDivider(inset:)`），分组读取。
-@available(macOS 15.0, iOS 18.0, *)
-extension ContainerValues {
-    /// 这一行上方分隔线的左缩进（相对卡片左缘）。nil = 这一行上方不画分隔线。
-    @Entry public var udSettingsDividerInset: CGFloat? = UDSettingsMetrics.rowInset
-}
-
 @available(macOS 15.0, iOS 18.0, *)
 extension View {
-    /// 改这一行上方分隔线的左缩进；传 nil 不画（如紧跟在上一行之后的二维码展开区）。
-    public func udSettingsDivider(inset: CGFloat?) -> some View {
-        containerValue(\.udSettingsDividerInset, inset)
-    }
+    @available(*, deprecated, message: "卡片行间不再画分隔线，删掉这个调用即可")
+    public func udSettingsDivider(inset: CGFloat?) -> some View { self }
 
     /// 作为上一项的子项：整行右移一级，缩进处放一个「↳」记号（光缩进会像一块空白，
-    /// 竖导轨又像画错的线），分隔线跟着缩进。
+    /// 竖导轨又像画错的线）。
     public func udSettingsNested() -> some View {
         padding(.leading, UDSettingsMetrics.nestedIndent)
             .overlay(alignment: .topLeading) {
@@ -56,7 +47,6 @@ extension View {
                     .padding(.leading, UDSettingsMetrics.rowInset)
                     .accessibilityHidden(true)
             }
-            .udSettingsDivider(inset: UDSettingsMetrics.rowInset + UDSettingsMetrics.nestedIndent)
     }
 }
 
@@ -69,7 +59,7 @@ extension View {
     /// 卡片行的统一内边距与最小高。
     public func udSettingsRowPadding() -> some View {
         padding(.horizontal, UDSettingsMetrics.rowInset)
-            .padding(.vertical, 8)
+            .padding(.vertical, UDSettingsMetrics.rowPadding)
             .frame(minHeight: 44)
     }
 }
@@ -89,30 +79,33 @@ private struct UDSettingsCardModifier: ViewModifier {
     }
 }
 
-/// 设置页里的线。卡片描边直接用全局 `UD.border`，与窗口级的栏间线同一个值；卡片内的行间线再淡一档，
-/// 只起分行提示，不参与层级。
+/// 设置页里的线：卡片描边直接用全局 `UD.border`，与窗口级的栏间线同一个值。
 public enum UDSettingsLine {
     /// 卡片描边 = 全局描边。
     public nonisolated static let card = UD.border
-    /// 卡片内行间线。
-    public nonisolated static let row = UD.dyn(.white(0.065), .black(0.045))
 }
 
 /// 设置页的尺寸常量。
 public enum UDSettingsMetrics {
-    /// 卡片内行的左右内边距（也是普通行分隔线的缩进）。
+    /// 卡片内行的左右内边距。
     public static let rowInset: CGFloat = 14
+    /// 行的上下内边距：相邻两行的文字隔两份，比行内 `textGap` 大得多，不画线也分得开。
+    public static let rowPadding: CGFloat = 10
+    /// 行内标题与说明之间。
+    public static let textGap: CGFloat = 4
+    /// 卡片上下再留一点，首末行到描边的距离接近左右内边距。
+    public static let cardPadding: CGFloat = 4
     /// 子项缩进。
     public static let nestedIndent: CGFloat = 24
     /// 列表行图标方块边长。
     public static let listIcon: CGFloat = 28
-    /// 列表行分隔线缩进到文字起点：内边距 + 图标 + 间距。
+    /// 列表行的文字起点：内边距 + 图标 + 间距。
     public static let listTextInset: CGFloat = rowInset + listIcon + 12
     /// 内容列最大宽：宽窗不把控件拉到天边。
     public static let contentMaxWidth: CGFloat = 640
     public static let cardRadius: CGFloat = 10
     /// 分组之间的间距。
-    public static let groupSpacing: CGFloat = 24
+    public static let groupSpacing: CGFloat = 28
 }
 
 /// 状态色调。
@@ -148,7 +141,7 @@ public enum UDSettingsHintStyle: Sendable {
 
 // MARK: - 页
 
-/// 设置页容器：设置面底色、内容列 maxWidth 640 左对齐、顶部 24 / 左右 32 / 底 32，分组间距 24。
+/// 设置页容器：设置面底色、内容列 maxWidth 640 左对齐、顶部 24 / 左右 32 / 底 32，分组间距见 `UDSettingsMetrics.groupSpacing`。
 public struct UDSettingsScroll<Content: View>: View {
     /// nil = 用 `udSettingsSurface`。给了就同时把它设成子树的设置面（卡片跟着换底）。
     private let background: Color?
@@ -177,7 +170,7 @@ public struct UDSettingsScroll<Content: View>: View {
     }
 }
 
-/// 页头：20pt 标题 + 一句话说明这页管什么。
+/// 页头：标题 + 一句话说明这页管什么。
 public struct UDSettingsPageHeader: View {
     private let title: String
     private let subtitle: String?
@@ -190,12 +183,12 @@ public struct UDSettingsPageHeader: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: title)
-                .font(.system(size: 20, weight: .semibold))
+                .udTextStyle(.page)
                 .foregroundStyle(UD.text)
                 .accessibilityAddTraits(.isHeader)
             if let subtitle {
                 Text(verbatim: subtitle)
-                    .font(.system(size: 12.5))
+                    .udTextStyle(.note)
                     .foregroundStyle(UD.text3)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -205,9 +198,9 @@ public struct UDSettingsPageHeader: View {
     }
 }
 
-/// 分组卡片：标题在上、同底色 + 1pt 描边的圆角卡片、行间自动插分隔线、脚注在下。
+/// 分组卡片：标题在上、同底色 + 1pt 描边的圆角卡片、脚注在下。
 ///
-/// 调用点照旧写 `UDSettingsGroup(title:) { UDSettingsRow… }`；`if` 不成立的行不占位也不多画分隔线
+/// 调用点照旧写 `UDSettingsGroup(title:) { UDSettingsRow… }`；一行都没有时不画空卡片
 /// （按子视图拆分，见 `Group(subviews:)`）。
 @available(macOS 15.0, iOS 18.0, *)
 public struct UDSettingsGroup<Content: View>: View {
@@ -225,7 +218,7 @@ public struct UDSettingsGroup<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             if let title {
                 Text(verbatim: title)
-                    .font(.system(size: 13, weight: .medium))
+                    .udTextStyle(.emphasis)
                     .foregroundStyle(UD.text)
                     .padding(.horizontal, 2)
                     .accessibilityAddTraits(.isHeader)
@@ -233,16 +226,9 @@ public struct UDSettingsGroup<Content: View>: View {
             Group(subviews: content()) { subviews in
                 if !subviews.isEmpty {
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(subviews.enumerated()), id: \.element.id) { index, subview in
-                            if index > 0, let inset = subview.containerValues.udSettingsDividerInset {
-                                Rectangle()
-                                    .fill(UDSettingsLine.row)
-                                    .frame(height: 1)
-                                    .padding(.leading, inset)
-                            }
-                            subview
-                        }
+                        ForEach(subviews) { $0 }
                     }
+                    .padding(.vertical, UDSettingsMetrics.cardPadding)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .udSettingsCard()
                 }
@@ -254,7 +240,7 @@ public struct UDSettingsGroup<Content: View>: View {
     }
 }
 
-/// 卡片下方的脚注（11.5pt `UD.text3`）。
+/// 卡片下方的脚注。
 public struct UDSettingsFootnote: View {
     private let text: String
 
@@ -262,9 +248,8 @@ public struct UDSettingsFootnote: View {
 
     public var body: some View {
         Text(verbatim: text)
-            .font(.system(size: 11.5))
+            .udTextStyle(.note)
             .foregroundStyle(UD.text3)
-            .lineSpacing(1.5)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -303,9 +288,9 @@ public struct UDSettingsRow<Trailing: View>: View {
                     .foregroundStyle(UD.text2)
                     .frame(width: 20)
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: UDSettingsMetrics.textGap) {
                 Text(verbatim: label)
-                    .font(.system(size: 13))
+                    .udTextStyle(.body)
                     .foregroundStyle(UD.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityHidden(titleAdoptedByControl)
@@ -331,13 +316,12 @@ public struct UDSettingsRow<Trailing: View>: View {
         switch hintStyle {
         case .text:
             Text(verbatim: hint)
-                .font(.system(size: 11.5))
+                .udTextStyle(.note)
                 .foregroundStyle(UD.text3)
-                .lineSpacing(1.5)
                 .fixedSize(horizontal: false, vertical: true)
         case .monospaced:
             Text(verbatim: hint)
-                .font(.system(size: 11, design: .monospaced))
+                .udTextStyle(.code)
                 .foregroundStyle(UD.text3)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -346,7 +330,7 @@ public struct UDSettingsRow<Trailing: View>: View {
 }
 
 /// 列表行：28pt 圆角方块图标（tint 14% 底 + tint 符号）、主副文案、右侧状态与动作。
-/// 分隔线缩进到文字起点。用于设备、技能目标、管理窗口入口这类「一项一个对象」的列表。
+/// 用于设备、技能目标、管理窗口入口这类「一项一个对象」的列表。
 @available(macOS 15.0, iOS 18.0, *)
 public struct UDSettingsListRow<Trailing: View>: View {
     private let icon: UDSettingsListIcon
@@ -377,22 +361,22 @@ public struct UDSettingsListRow<Trailing: View>: View {
     public var body: some View {
         HStack(alignment: .center, spacing: 12) {
             icon
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: UDSettingsMetrics.textGap) {
                 Text(verbatim: title)
-                    .font(.system(size: 13))
+                    .udTextStyle(.body)
                     .foregroundStyle(UD.text)
                     .lineLimit(1)
                 if let subtitle {
                     switch subtitleStyle {
                     case .text:
                         Text(verbatim: subtitle)
-                            .font(.system(size: 11.5))
+                            .udTextStyle(.note)
                             .foregroundStyle(UD.text3)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                     case .monospaced:
                         Text(verbatim: subtitle)
-                            .font(.system(size: 11, design: .monospaced))
+                            .udTextStyle(.code)
                             .foregroundStyle(UD.text3)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -408,9 +392,8 @@ public struct UDSettingsListRow<Trailing: View>: View {
                 .accessibilityLabel(Text(verbatim: title))
         }
         .padding(.horizontal, UDSettingsMetrics.rowInset)
-        .padding(.vertical, 9)
+        .padding(.vertical, UDSettingsMetrics.rowPadding)
         .frame(minHeight: 50)
-        .udSettingsDivider(inset: UDSettingsMetrics.listTextInset)
     }
 }
 
@@ -456,7 +439,7 @@ public struct UDSettingsEmptyRow: View {
                 .font(.system(size: 20, weight: .light))
                 .foregroundStyle(UD.text4)
             Text(verbatim: text)
-                .font(.system(size: 12))
+                .udTextStyle(.note)
                 .foregroundStyle(UD.text3)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -468,7 +451,7 @@ public struct UDSettingsEmptyRow: View {
     }
 }
 
-/// 卡片内居中展开的块（二维码、预览之类）。上方不画分隔线时调用方再加 `.udSettingsDivider(inset: nil)`。
+/// 卡片内居中展开的块（二维码、预览之类）。
 public struct UDSettingsCenteredBlock<Content: View>: View {
     private let caption: String?
     @ViewBuilder private let content: () -> Content
@@ -483,7 +466,7 @@ public struct UDSettingsCenteredBlock<Content: View>: View {
             content()
             if let caption {
                 Text(verbatim: caption)
-                    .font(.system(size: 11.5))
+                    .udTextStyle(.note)
                     .foregroundStyle(UD.text3)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -497,7 +480,7 @@ public struct UDSettingsCenteredBlock<Content: View>: View {
 
 // MARK: - 状态与提示
 
-/// 状态：符号（或圆点）+ 文字，12.5pt。
+/// 状态：符号（或圆点）+ 文字。
 public struct UDSettingsStatusLabel: View {
     private let symbol: String?
     private let color: Color
@@ -525,7 +508,7 @@ public struct UDSettingsStatusLabel: View {
                 Circle().fill(color).frame(width: 7, height: 7)
             }
             Text(verbatim: text)
-                .font(.system(size: 12.5))
+                .udTextStyle(.note)
                 .foregroundStyle(UD.text2)
                 .lineLimit(1)
         }
@@ -547,12 +530,11 @@ public struct UDSettingsInlineNote: View {
     public var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(tone.color)
             Text(verbatim: text)
-                .font(.system(size: 11.5))
+                .udTextStyle(.note)
                 .foregroundStyle(tone == .muted || tone == .neutral ? UD.text3 : tone.color)
-                .lineSpacing(1.5)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             Spacer(minLength: 0)
@@ -643,7 +625,7 @@ public struct UDSettingsNumberField: View {
                 .accessibilityValue(Text(verbatim: suffix.map { "\(value) \($0)" } ?? "\(value)"))
             if let suffix {
                 Text(verbatim: suffix)
-                    .font(.system(size: 12.5))
+                    .udTextStyle(.note)
                     .foregroundStyle(UD.text3)
             }
         }
@@ -677,7 +659,7 @@ public struct UDSettingsPicker<Value: Hashable>: View {
         UDDropdown(anchor: anchor == .leading ? .leading : .trailing) { open in
             HStack(spacing: 8) {
                 Text(verbatim: currentLabel)
-                    .font(.system(size: 12.5))
+                    .udTextStyle(.body)
                     .foregroundStyle(UD.text)
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
