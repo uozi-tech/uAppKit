@@ -80,6 +80,7 @@ let modal = UDModalView(content: content, width: 400) { … }
 `AgentProviders` 里的 `ProviderEditorForm` 对应 `ProviderEditorFormView`（模型服务的新增 / 编辑表单）。
 
 放任意内容的下拉面板用 `UDDropdownPanel`，触发器用 `UDDropdownTriggerView`，面板里的动作行用 `UDPanelActionView`。
+多行输入框要在框内底部放工具条时设 `UDTextAreaView.footer`；`UDDropdownMenu` 开着时会跟着 `items` 里读到的数据更新。
 
 另有 SwiftUI 版没有的 `UDSplitButtonView`（主动作 + 下拉）、`UDRailButtonView`（图标导航轨的一格）、`UDRadioCardsView`（带说明的单选卡片），以及输入框右侧的 `trailingButton`（「选择…」，和框同高）。
 
