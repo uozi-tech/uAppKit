@@ -4,20 +4,20 @@ import SwiftUI
 
 /// 原生控件共用的绘制原语。都按翻转坐标系（左上原点）画，只在 `draw(_:)` 里调用。
 @MainActor
-enum UDNativeDrawing {
+package enum UDNativeDrawing {
     /// 与 SwiftUI `RoundedRectangle(style: .continuous)` 同一条曲线。
-    static func roundedPath(_ rect: CGRect, radius: CGFloat) -> CGPath {
+    package static func roundedPath(_ rect: CGRect, radius: CGFloat) -> CGPath {
         Path(roundedRect: rect, cornerRadius: radius, style: .continuous).cgPath
     }
 
-    static func fill(_ path: CGPath, _ color: NSColor) {
+    package static func fill(_ path: CGPath, _ color: NSColor) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.addPath(path)
         context.setFillColor(color.cgColor)
         context.fillPath()
     }
 
-    static func stroke(_ path: CGPath, _ color: NSColor, width: CGFloat) {
+    package static func stroke(_ path: CGPath, _ color: NSColor, width: CGFloat) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.addPath(path)
         context.setStrokeColor(color.cgColor)
@@ -60,12 +60,12 @@ enum UDNativeDrawing {
     // MARK: - 图标
 
     /// 符号按排版框占的尺寸，与 `Image(systemName:)` 一致。
-    static func symbolSize(_ name: String, size: CGFloat, weight: Font.Weight) -> CGSize {
+    package static func symbolSize(_ name: String, size: CGFloat, weight: Font.Weight) -> CGSize {
         USymbolMetrics.fitted(name, size: size, weight: weight, box: nil)?.frame ?? .zero
     }
 
     /// 按排版框居中画（与文字同行的图标）。
-    static func symbol(_ name: String, size: CGFloat, weight: Font.Weight, color: NSColor, center: CGPoint) {
+    package static func symbol(_ name: String, size: CGFloat, weight: Font.Weight, color: NSColor, center: CGPoint) {
         guard let fit = USymbolMetrics.fitted(name, size: size, weight: weight, box: nil) else { return }
         draw(fit, color: color, center: center)
     }
@@ -92,7 +92,7 @@ enum UDNativeDrawing {
         context.restoreGState()
     }
 
-    static func icon(_ icon: UIconRef, size: CGFloat, color: NSColor, center: CGPoint) {
+    package static func icon(_ icon: UIconRef, size: CGFloat, color: NSColor, center: CGPoint) {
         switch icon {
         case .sf(let name):
             boxedSymbol(name, size: size, weight: .regular, box: size, color: color, center: center)

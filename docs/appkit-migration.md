@@ -79,6 +79,8 @@ let modal = UDModalView(content: content, width: 400) { … }
 
 `AgentProviders` 里的 `ProviderEditorForm` 对应 `ProviderEditorFormView`（模型服务的新增 / 编辑表单）。
 
+窗口标签条、编辑组标签条用 `UPaneGroups` 的 `UTabStripView`（对应 `UWindowTabStrip`）：标签用 `show(_:activeTabID:)` 给，样子由 `descriptor` 逐枚求值，右键菜单给 `NSMenu`；跨窗口拖标签时各条共用一份 `UPaneDragState`。
+
 放任意内容的下拉面板用 `UDDropdownPanel`，触发器用 `UDDropdownTriggerView`，面板里的动作行用 `UDPanelActionView`。
 多行输入框要在框内底部放工具条时设 `UDTextAreaView.footer`；`UDDropdownMenu` 开着时会跟着 `items` 里读到的数据更新。
 
