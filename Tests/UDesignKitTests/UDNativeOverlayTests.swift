@@ -246,6 +246,48 @@ final class UDNativeOverlayTests: XCTestCase {
         XCTAssertEqual(log, ["confirm", "cancel"])
     }
 
+    // MARK: - 单选卡片、输入框旁的按钮
+
+    func testRadioCardsWrapAndReportOnlyUserPicks() {
+        var picks: [Int] = []
+        let long = String(repeating: "先储藏，切换后在新分支上恢复。", count: 4)
+        let cards = UDRadioCardsView(selection: 0, options: [(0, "带走改动", long), (1, "留下改动", "以后再恢复")]) { picks.append($0) }
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        cards.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(cards)
+        let width = cards.widthAnchor.constraint(equalToConstant: 600)
+        NSLayoutConstraint.activate([width, cards.topAnchor.constraint(equalTo: container.topAnchor), cards.leadingAnchor.constraint(equalTo: container.leadingAnchor)])
+        container.layoutSubtreeIfNeeded()
+        let wide = cards.frame.height
+        width.constant = 220
+        container.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(cards.frame.height, wide + 20, "变窄后说明没有折行")
+
+        cards.selection = 1
+        XCTAssertEqual(picks, [])
+        func buttons(_ view: NSView) -> [NSButton] { (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons) }
+        let found = buttons(cards)
+        XCTAssertEqual(found.map { $0.accessibilityValue() as? Int }, [0, 1])
+        found[1].performClick(nil)
+        XCTAssertEqual(picks, [], "点已选中的不该回调")
+        found[0].performClick(nil)
+        XCTAssertEqual(picks, [0])
+    }
+
+    /// 上有标签、下有错误时，按钮仍和输入框同一行、同高。
+    func testTrailingButtonStaysOnTheFieldLine() {
+        let field = UDTextFieldView(label: "目录", errorMessage: "这个目录已存在")
+        let button = UDButtonView("选择…", style: .secondary, height: 34)
+        field.trailingButton = button
+        field.frame = NSRect(x: 0, y: 0, width: 300, height: field.fittingSize.height)
+        field.layoutSubtreeIfNeeded()
+        let box = field.box.convert(field.box.bounds, to: field), frame = button.convert(button.bounds, to: field)
+        XCTAssertEqual(frame.midY, box.midY, accuracy: 0.5)
+        XCTAssertEqual(frame.height, box.height, accuracy: 0.5)
+        XCTAssertEqual(frame.maxX, 300, accuracy: 0.5)
+        XCTAssertEqual(box.maxX, frame.minX - 8, accuracy: 0.5)
+    }
+
     // MARK: - 文字与进度
 
     func testLabelYieldsToButtonInTheSameRow() {

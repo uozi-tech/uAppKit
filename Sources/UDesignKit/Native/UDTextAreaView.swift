@@ -33,6 +33,7 @@ public final class UDTextAreaView: UDInputView, NSTextViewDelegate {
     private let editor: UDEditorTextView
     private let placeholderView = NSTextField(wrappingLabelWithString: "")
     private var heightConstraint: NSLayoutConstraint?
+    private var minimumConstraint: NSLayoutConstraint?
     /// 见 `UDLineInput.synced`。
     private var synced: String
 
@@ -64,8 +65,13 @@ public final class UDTextAreaView: UDInputView, NSTextViewDelegate {
         box.addSubview(placeholderView)
         box.addSubview(scroll)
         box.layoutContent = { [weak self] in self?.layoutContent(in: $0) }
-        heightConstraint = box.heightAnchor.constraint(equalToConstant: minHeight)
-        heightConstraint?.isActive = true
+        // 弹窗放不下时先压矮它（不低于 minHeight），下面的按钮不会被顶出去。
+        let ideal = box.heightAnchor.constraint(equalToConstant: minHeight)
+        ideal.priority = .init(480)
+        let minimum = box.heightAnchor.constraint(greaterThanOrEqualToConstant: minHeight)
+        NSLayoutConstraint.activate([ideal, minimum])
+        heightConstraint = ideal
+        minimumConstraint = minimum
         updateAccessibilityName()
         contentChanged()
     }
@@ -104,6 +110,7 @@ public final class UDTextAreaView: UDInputView, NSTextViewDelegate {
         let content = UDTextMeasure.height(of: editor.string, font: font, width: width, cap: maxHeight) + Self.inset.height * 2
         let height = min(max(content, minHeight), max(maxHeight, minHeight))
         if heightConstraint?.constant != height { heightConstraint?.constant = height }
+        if minimumConstraint?.constant != minHeight { minimumConstraint?.constant = minHeight }
     }
 
     // MARK: 输入

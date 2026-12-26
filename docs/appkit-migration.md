@@ -60,6 +60,23 @@ let modal = UDModalView(content: content, width: 400) { … }
 - 外壳还是 SwiftUI 时，把整个 `UDModalView` 铺进去（`NSViewRepresentable`，`sizeThatFits` 直接用提议的尺寸），
   不要只把内容放进 `UDModal`：后者要 SwiftUI 量内容高，坑见下面「界面外壳还是 SwiftUI 时」。
 
+## 第四批：设置页、徽标、侧栏
+
+| SwiftUI | AppKit |
+|---|---|
+| `UDSettingsScroll` + `UDSettingsPageHeader` | `UDSettingsPageView(title:subtitle:sections:)` |
+| `UDSettingsGroup` | `UDSettingsGroupView(title:rows:footer:)`，会增减的列表用 `setRows` |
+| `UDSettingsRow` / `UDSettingsListRow` / `UDSettingsEmptyRow` | `UDSettingsRowView` / `UDSettingsListRowView` / `UDSettingsEmptyRowView` |
+| `UDSettingsStatusLabel` / `UDSettingsInlineNote` | `UDSettingsStatusView` / `UDSettingsNoteView` |
+| `UDSettingsNumberField` / `UDSettingsMoreMenu` | `UDNumberFieldView` / `UDMoreButtonView` |
+| `UDGroupChip` / `UDCountBadge` / `UDKbd` | `UDBadgeView(chip:)` / `(count:)` / `(key:)` |
+| `UDHostDot` | `UDStatusDotView` |
+| `UDSidebarRow` | `UDSidebarRowView` |
+
+另有 SwiftUI 版没有的 `UDRadioCardsView`（带说明的单选卡片），以及输入框右侧的 `trailingButton`（「选择…」，和框同高）。
+
+设置行的右侧控件没有读屏名字时自动借行标题；行和分组 `isHidden` 后不占位，一组里的行全藏起来时卡片也不画。
+
 ## 颜色和字体
 
 颜色用 `UDNSColor`，没有收进去的写 `NSColor(UD.xxx)`；文字用 `UDLabel` 或 `UDTextStyle`，不写死字号。
@@ -87,7 +104,7 @@ observation = UDObservation { [weak self] in
   带修饰键的再设 `keyEquivalentModifierMask`。
 - **禁用**：`.disabled(true)` → `isEnabled = false`。SwiftUI 会往下传给整棵子树，AppKit 要逐个设。
 - **强调色**：`tint` 为 nil 时跟随用户选的强调色；SwiftUI 版的默认值是固定蓝。
-- **读屏名字**：SwiftUI 版在 `UDSettingsRow` 里会自动取行标题，原生版要自己传 `accessibilityName` 或调 `setAccessibilityLabel(_:)`。
+- **读屏名字**：放在 `UDSettingsRowView` 里自动取行标题；别处要自己传 `accessibilityName` 或调 `setAccessibilityLabel(_:)`。
   分段控件对读屏是单选按钮组（SwiftUI 版是一组按钮），界面测试按 `radioButtons` 找。
 - **尺寸**：控件有 `intrinsicContentSize`，放进 `NSStackView` 或约束即可；整宽按钮传 `fillsWidth: true` 再约束左右两边。
 
@@ -134,5 +151,5 @@ SwiftUI 的快捷键只认自己的 `Button`，换壳后这些快捷键可能失
 
 ## 后续批次
 
-1. 设置页原语、侧栏行、徽标
-2. AI 面板、分屏标签
+1. AI 面板
+2. 分屏标签

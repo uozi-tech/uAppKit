@@ -178,6 +178,7 @@ final class UDLineInput: NSView, NSTextFieldDelegate {
 
     var placeholder = "" { didSet { field.placeholderString = placeholder } }
     var isEnabled = true { didSet { field.isEnabled = isEnabled } }
+    var alignment = NSTextAlignment.natural { didSet { field.alignment = alignment } }
     var accessibilityName = "" { didSet { field.setAccessibilityLabel(accessibilityName) } }
 
     /// 掩码 ⇄ 明文是两种不同的控件，切换时换一个，正在编辑的话焦点和光标位置都带过去。
@@ -235,6 +236,7 @@ final class UDLineInput: NSView, NSTextFieldDelegate {
         field.stringValue = synced
         field.placeholderString = placeholder
         field.isEnabled = isEnabled
+        field.alignment = alignment
         field.setAccessibilityLabel(accessibilityName)
         field.delegate = self
         return field

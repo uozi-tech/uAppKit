@@ -1,0 +1,134 @@
+#if canImport(AppKit)
+import AppKit
+import XCTest
+@testable import UDesignKit
+
+/// AppKit 版设置页组件、徽标、侧栏行：窄了折行、控件保持完整，藏起来的行不占位。
+@MainActor
+final class UDNativeSettingsTests: XCTestCase {
+    private var windows: [NSWindow] = []
+
+    override func tearDown() async throws {
+        await MainActor.run {
+            windows.forEach { $0.contentView = NSView(); $0.orderOut(nil) }
+            windows.removeAll()
+        }
+    }
+
+    private func host(_ view: NSView, width: CGFloat, height: CGFloat = 600) -> NSWindow {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: width, height: height),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        window.contentView = content
+        content.embed(view)
+        window.orderFrontRegardless()
+        window.layoutIfNeeded()
+        windows.append(window)
+        return window
+    }
+
+    private func resize(_ window: NSWindow, _ width: CGFloat) {
+        window.setContentSize(NSSize(width: width, height: 600))
+        window.layoutIfNeeded()
+    }
+
+    private static let long = "关闭后，未被跟踪的新文件会留在工作区；a longer explanation that needs to wrap when the page gets narrow，仍要读得全。"
+
+    func testPageKeepsColumnWidthThenShrinksAndWraps() {
+        let toggle = UDToggleView()
+        let picker = UDPickerView(selection: 0, options: [(0, "跟随系统")])
+        let row = UDSettingsRowView("登录时启动", hint: Self.long, trailing: toggle)
+        let group = UDSettingsGroupView(title: "启动", rows: [row, UDSettingsRowView("外观", icon: "paintbrush", trailing: picker)], footer: Self.long)
+        let window = host(UDSettingsPageView(title: "通用", subtitle: "启动与更新", sections: [group]), width: 1000)
+        XCTAssertEqual(group.frame.width, 640, accuracy: 0.5)
+        let wide = row.frame.height
+
+        resize(window, 360)
+        XCTAssertEqual(window.contentView!.frame.width, 360, "长说明顶住了窗口")
+        XCTAssertEqual(group.frame.width, 360 - 64, accuracy: 0.5)
+        XCTAssertGreaterThan(row.frame.height, wide + 15, "变窄后说明没有折行")
+        XCTAssertEqual(toggle.frame.size, NSSize(width: 40, height: 24))
+        XCTAssertEqual(picker.frame.width, picker.intrinsicContentSize.width, accuracy: 1)
+        XCTAssertEqual(toggle.accessibilityLabel(), "登录时启动", "没名字的控件应借行标题")
+
+        resize(window, 1000)
+        XCTAssertEqual(row.frame.height, wide, accuracy: 0.5)
+    }
+
+    func testHiddenRowsTakeNoSpaceAndEmptyGroupsHideTheCard() {
+        let first = UDSettingsRowView("一"), second = UDSettingsRowView("二")
+        let group = UDSettingsGroupView(rows: [first, second])
+        let container = UDDialogStack.group([group])
+        let window = host(UDDialogStack.group([container, UDDialogStack.spacer()]), width: 500)
+        let both = group.frame.height
+        second.isHidden = true
+        window.layoutIfNeeded()
+        XCTAssertEqual(group.frame.height, both - 44, accuracy: 1)
+        first.isHidden = true
+        window.layoutIfNeeded()
+        XCTAssertLessThan(group.frame.height, 10, "行都藏了还画着空卡片")
+        group.setRows([UDSettingsEmptyRowView(symbol: "key", text: "还没有密钥")])
+        window.layoutIfNeeded()
+        XCTAssertGreaterThan(group.frame.height, 70)
+    }
+
+    func testListRowTruncatesTextBeforeButtons() {
+        let button = UDButtonView("显示二维码", style: .secondary, height: 28)
+        let more = UDMoreButtonView(help: "更多") { [] }
+        let status = UDSettingsStatusView(symbol: nil, tone: .success, text: "已连接")
+        let row = UDSettingsListRowView(icon: .symbol("laptopcomputer"), tint: .systemBlue, title: Self.long, subtitle: Self.long,
+                                        subtitleStyle: .monospaced, trailing: [status, button, more])
+        _ = host(UDDialogStack.group([row, UDDialogStack.spacer()]), width: 420)
+        XCTAssertEqual(row.frame.width, 420, accuracy: 0.5)
+        XCTAssertEqual(button.frame.width, button.intrinsicContentSize.width, accuracy: 0.5)
+        XCTAssertEqual(more.frame.width, 28, accuracy: 0.5)
+        XCTAssertGreaterThan(status.frame.width, 40)
+        XCTAssertEqual(more.accessibilityLabel(), "更多")
+    }
+
+    func testNumberFieldReportsInRangeClampsOnCommitAndIgnoresCode() throws {
+        var changes: [Int] = []
+        let field = UDNumberFieldView(value: 10, in: 1...100, suffix: "天") { changes.append($0) }
+        let window = host(UDDialogStack.group([UDDialogStack.row([field, UDDialogStack.spacer()]), UDDialogStack.spacer()]), width: 300)
+        field.value = 20
+        XCTAssertEqual(changes, [])
+        field.focus()
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        XCTAssertEqual(editor.string, "20")
+        editor.selectAll(nil)
+        editor.insertText("50", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(changes.last, 50)
+        editor.insertText("0", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(field.value, 50, "越界的先不生效")
+        window.makeFirstResponder(nil)
+        XCTAssertEqual(field.value, 100)
+        XCTAssertEqual((field.responder as? NSTextField)?.stringValue, "100")
+        XCTAssertEqual(changes.last, 100)
+    }
+
+    func testBadgesSizeToTextAndCountsNeverShrink() {
+        XCTAssertEqual(UDBadgeView(count: 3).intrinsicContentSize, NSSize(width: 18, height: 18))
+        XCTAssertGreaterThan(UDBadgeView(count: 12345).intrinsicContentSize.width, 30)
+        XCTAssertEqual(UDBadgeView(key: "esc").intrinsicContentSize.height, 20)
+        let chip = UDBadgeView(chip: "一个很长很长很长的分组名字", tint: .systemOrange), count = UDBadgeView(count: 128)
+        let row = UDDialogStack.row([chip, count])
+        row.frame = NSRect(x: 0, y: 0, width: 90, height: 24)
+        row.layoutSubtreeIfNeeded()
+        XCTAssertEqual(count.frame.width, count.intrinsicContentSize.width, accuracy: 0.5)
+        XCTAssertLessThan(chip.frame.width, chip.intrinsicContentSize.width)
+    }
+
+    func testSidebarRowFillsWidthAndReportsState() {
+        var presses = 0
+        let row = UDSidebarRowView("Production", systemImage: "server.rack", count: 12, isSelected: true) { presses += 1 }
+        _ = host(UDDialogStack.group([row, UDDialogStack.spacer()]), width: 220)
+        XCTAssertEqual(row.frame.size, NSSize(width: 220, height: 28))
+        XCTAssertTrue(row.isAccessibilitySelected())
+        XCTAssertEqual(row.accessibilityLabel(), "Production")
+        row.performClick(nil)
+        XCTAssertEqual(presses, 1)
+    }
+}
+#endif

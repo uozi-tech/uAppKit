@@ -214,19 +214,28 @@ public final class UDPickerView<Value: Hashable>: UDNativeButton {
 
     public var selection: Value { didSet { if selection != oldValue { contentChanged() } } }
     public var options: [Option] { didSet { contentChanged() } }
+    /// 没有选中项时显示的浅色提示。
+    public var placeholder: String { didSet { contentChanged() } }
     /// 用户选了另一项。
     public var onChange: ((Value) -> Void)?
 
     private let dropdown: UDDropdownMenu
+    private let visualHeight: CGFloat
     private static var font: NSFont { UDTextStyle.body.nsFont }
     private static var padding: CGFloat { 10 }
     private static var spacing: CGFloat { 8 }
 
-    /// - Parameter menuAlignment: 默认向右展开；放在设置行行尾时传 `.trailing`。
-    public init(selection: Value, options: [Option], menuWidth: CGFloat = 200, menuAlignment: UDPanelAlignment = .leading,
+    /// - Parameters:
+    ///   - menuAlignment: 默认向右展开；放在设置行行尾时传 `.trailing`。
+    ///   - height: 和输入框排在一起时传 34，同一行控件等高。
+    ///   - fillsWidth: 允许被约束拉宽；默认抱紧内容。
+    public init(selection: Value, options: [Option], placeholder: String = "", menuWidth: CGFloat = 200,
+                menuAlignment: UDPanelAlignment = .leading, height: CGFloat = 28, fillsWidth: Bool = false,
                 accessibilityName: String? = nil, onChange: ((Value) -> Void)? = nil) {
         self.selection = selection
         self.options = options
+        self.placeholder = placeholder
+        self.visualHeight = height
         self.onChange = onChange
         dropdown = UDDropdownMenu(width: menuWidth, alignment: menuAlignment) { [] }
         super.init()
@@ -239,6 +248,7 @@ public final class UDPickerView<Value: Hashable>: UDNativeButton {
         setAccessibilityRole(.popUpButton)
         setAccessibilityLabel(accessibilityName)
         allowTextCompression()
+        if fillsWidth { setContentHuggingPriority(.init(1), for: .horizontal) }
     }
 
     private var menuItems: [UDMenuItem] {
@@ -251,7 +261,8 @@ public final class UDPickerView<Value: Hashable>: UDNativeButton {
         }
     }
 
-    private var currentLabel: String { options.first { $0.value == selection }?.label ?? "" }
+    private var selectedLabel: String? { options.first { $0.value == selection }?.label }
+    private var currentLabel: String { selectedLabel ?? placeholder }
 
     public override func accessibilityValue() -> Any? { currentLabel }
 
@@ -259,19 +270,19 @@ public final class UDPickerView<Value: Hashable>: UDNativeButton {
 
     override var contentSize: CGSize {
         CGSize(width: UDPanelNativeStyle.textWidth(currentLabel, font: Self.font) + Self.spacing + chevronSize.width + Self.padding * 2,
-               height: 28)
+               height: visualHeight)
     }
 
     override var contentOpacity: CGFloat { isEnabled ? 1 : UDPlainButtonStyle.disabledOpacity }
 
-    private var visualRect: CGRect { CGRect(x: 0, y: bounds.midY - 14, width: bounds.width, height: 28) }
+    private var visualRect: CGRect { CGRect(x: 0, y: bounds.midY - visualHeight / 2, width: bounds.width, height: visualHeight) }
     override var shapePath: CGPath { UDNativeDrawing.roundedPath(visualRect, radius: 7) }
 
     override func drawContent() {
         UDNativeDrawing.fill(shapePath, NSColor(dropdown.isOpen || showsHover ? UD.button2Hover : UD.button2))
         let chevron = chevronSize.width
         let width = max(bounds.width - Self.padding * 2 - Self.spacing - chevron, 0)
-        UDPanelNativeStyle.drawSingleLine(currentLabel, font: Self.font, color: NSColor(UD.text),
+        UDPanelNativeStyle.drawSingleLine(currentLabel, font: Self.font, color: NSColor(selectedLabel == nil ? UD.text3 : UD.text),
                                           x: leadingX(Self.padding, width: width), width: width, centerY: bounds.midY,
                                           alignment: isRTL ? .right : .left)
         UDNativeDrawing.symbol("chevron.up.chevron.down", size: 9, weight: .semibold, color: NSColor(UD.text3),

@@ -125,6 +125,7 @@ public class UDInputView: NSView {
     public var onCancel: (() -> Void)?
 
     let box = UDInputBox()
+    private let boxRow = NSStackView()
     private let labelView = UDInputView.makeCaption(size: 11, color: UD.text3)
     private let errorView = UDInputView.makeCaption(size: 10.5, color: UD.danger)
     private var wantsFocus = false
@@ -137,7 +138,11 @@ public class UDInputView: NSView {
         super.init(frame: .zero)
         // 名字挂在输入控件上，标签这行字不再单独读一遍。
         labelView.setAccessibilityElement(false)
-        let stack = NSStackView(views: [labelView, box, errorView])
+        boxRow.setViews([box], in: .leading)
+        boxRow.distribution = .fill
+        boxRow.alignment = .centerY
+        boxRow.spacing = UD.Space.sm
+        let stack = NSStackView(views: [labelView, boxRow, errorView])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
@@ -148,7 +153,7 @@ public class UDInputView: NSView {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            box.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            boxRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
         box.showsFocusRing = showsFocusRing
         box.hasError = errorMessage != nil
@@ -159,6 +164,19 @@ public class UDInputView: NSView {
 
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("DesignKit 控件不从 nib 加载") }
+
+    /// 排在输入框右边的按钮（「选择…」）：和框对齐，不受上面的标签、下面的错误文案影响。高度用 34 才和框等高。
+    public var trailingButton: UDButtonView? {
+        get { trailingView as? UDButtonView }
+        set { trailingView = newValue }
+    }
+
+    var trailingView: NSView? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let trailingView { boxRow.addArrangedSubview(trailingView) }
+        }
+    }
 
     // MARK: 子类实现
 
