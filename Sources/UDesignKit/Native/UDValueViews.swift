@@ -19,15 +19,21 @@ public final class UDSegmentedView<Value: Hashable>: NSView {
     public var fillsWidth: Bool { didSet { updateHugging() } }
     public var isEnabled = true { didSet { segments.forEach { $0.isEnabled = isEnabled } } }
 
-    private let font: NSFont
-    private var segments: [UDSegmentButton] = []
-    private static var inset: CGFloat { 3 }
+    /// 给出符号名的那段只画图标，文字进悬停提示和读屏名字。工具条变窄时用。
+    public var symbol: ((Value) -> String?)? { didSet { rebuild() } }
 
-    public init(selection: Value, options: [Option], font: NSFont = UDNSFont.font(12, weight: .medium),
+    private let font: NSFont
+    private let height: CGFloat
+    private var segments: [UDSegmentButton] = []
+    private var inset: CGFloat { height < 30 ? 2 : 3 }
+
+    /// - Parameter height: 工具条里传 24，和旁边的图标钮等高。
+    public init(selection: Value, options: [Option], font: NSFont = UDNSFont.font(12, weight: .medium), height: CGFloat = 30,
                 fillsWidth: Bool = false, onChange: ((Value) -> Void)? = nil) {
         self.selection = selection
         self.options = options
         self.font = font
+        self.height = height
         self.fillsWidth = fillsWidth
         self.onChange = onChange
         super.init(frame: .zero)
@@ -50,7 +56,7 @@ public final class UDSegmentedView<Value: Hashable>: NSView {
     private func rebuild() {
         segments.forEach { $0.removeFromSuperview() }
         segments = options.map { option in
-            let segment = UDSegmentButton(option.label, font: font)
+            let segment = UDSegmentButton(option.label, font: font, height: height - inset * 2, symbol: symbol?(option.value))
             segment.isEnabled = isEnabled
             segment.onPress = { [weak self] in self?.pick(option.value) }
             addSubview(segment)
@@ -77,17 +83,17 @@ public final class UDSegmentedView<Value: Hashable>: NSView {
     public override var mouseDownCanMoveWindow: Bool { false }
 
     public override var intrinsicContentSize: NSSize {
-        NSSize(width: segments.reduce(Self.inset * 2) { $0 + $1.contentSize.width }, height: 30)
+        NSSize(width: segments.reduce(inset * 2) { $0 + $1.contentSize.width }, height: height)
     }
 
     public override func layout() {
         super.layout()
-        let height = 30 - Self.inset * 2
-        let widths = UDSegmentLayout.widths(ideal: segments.map(\.contentSize.width), total: bounds.width - Self.inset * 2)
-        var x = Self.inset
+        let inner = height - inset * 2
+        let widths = UDSegmentLayout.widths(ideal: segments.map(\.contentSize.width), total: bounds.width - inset * 2)
+        var x = inset
         for (segment, width) in zip(segments, widths) {
             let originX = userInterfaceLayoutDirection == .rightToLeft ? bounds.width - x - width : x
-            segment.frame = CGRect(x: originX, y: bounds.midY - height / 2, width: width, height: height)
+            segment.frame = CGRect(x: originX, y: bounds.midY - inner / 2, width: width, height: inner)
             x += width
         }
     }
@@ -98,8 +104,8 @@ public final class UDSegmentedView<Value: Hashable>: NSView {
     }
 
     public override func draw(_ dirtyRect: NSRect) {
-        let box = CGRect(x: 0, y: bounds.midY - 15, width: bounds.width, height: 30)
-        UDNativeDrawing.fill(UDNativeDrawing.roundedPath(box, radius: 9), NSColor(UD.uw04))
+        let box = CGRect(x: 0, y: bounds.midY - height / 2, width: bounds.width, height: height)
+        UDNativeDrawing.fill(UDNativeDrawing.roundedPath(box, radius: height < 30 ? 7 : 9), NSColor(UD.uw04))
     }
 }
 
@@ -126,22 +132,29 @@ enum UDSegmentLayout {
 final class UDSegmentButton: UDNativeButton {
     var isSelected = false { didSet { if isSelected != oldValue { refresh() } } }
     private let labelFont: NSFont
+    private let height: CGFloat
+    private let symbol: String?
 
-    init(_ title: String, font: NSFont) {
+    init(_ title: String, font: NSFont, height: CGFloat, symbol: String?) {
         labelFont = font
+        self.height = height
+        self.symbol = symbol
         super.init()
         self.title = title
+        if symbol != nil { toolTip = title }
         setAccessibilityRole(.radioButton)
     }
 
     override func accessibilityValue() -> Any? { isSelected ? 1 : 0 }
 
     override var contentSize: CGSize {
-        CGSize(width: max(UDPanelNativeStyle.textWidth(title, font: labelFont) + 32, 56), height: 24)
+        if symbol != nil { return CGSize(width: 26, height: height) }
+        let text = UDPanelNativeStyle.textWidth(title, font: labelFont)
+        return CGSize(width: height < 24 ? max(text + 20, 40) : max(text + 32, 56), height: height)
     }
 
     override var contentOpacity: CGFloat { isEnabled ? 1 : UDPlainButtonStyle.disabledOpacity }
-    override var shapePath: CGPath { UDNativeDrawing.roundedPath(bounds, radius: 6) }
+    override var shapePath: CGPath { UDNativeDrawing.roundedPath(bounds, radius: height < 24 ? 5 : 6) }
 
     override func drawContent() {
         if isSelected {
@@ -155,6 +168,10 @@ final class UDSegmentButton: UDNativeButton {
             context.restoreGState()
         } else if showsHover {
             UDNativeDrawing.fill(shapePath, NSColor(UDSegmentedPalette.hover))
+        }
+        if let symbol {
+            UDNativeDrawing.symbol(symbol, size: 11, weight: .medium, color: NSColor(isSelected ? UD.text : UD.text3), center: CGPoint(x: bounds.midX, y: bounds.midY))
+            return
         }
         let width = min(UDPanelNativeStyle.textWidth(title, font: labelFont), max(bounds.width - 8, 0))
         UDPanelNativeStyle.drawSingleLine(title, font: labelFont, color: NSColor(isSelected ? UD.text : UD.text3),

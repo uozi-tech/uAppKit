@@ -114,6 +114,8 @@ observation = UDObservation { [weak self] in
 - **强调色**：`tint` 为 nil 时跟随用户选的强调色；SwiftUI 版的默认值是固定蓝。
 - **读屏名字**：放在 `UDSettingsRowView` 里自动取行标题；别处要自己传 `accessibilityName` 或调 `setAccessibilityLabel(_:)`。
   分段控件对读屏是单选按钮组（SwiftUI 版是一组按钮），界面测试按 `radioButtons` 找。
+- **工具条里的小控件**：`UDSegmentedView(height: 24)`、`UDPickerView(height: 24)`；放不下时给分段的 `symbol` 赋值就只剩图标，
+  `UDPickerView.buttonLabel` 让按钮上的字比菜单里的短。
 - **尺寸**：控件有 `intrinsicContentSize`，放进 `NSStackView` 或约束即可；整宽按钮传 `fillsWidth: true` 再约束左右两边。
 
 ## 自适应

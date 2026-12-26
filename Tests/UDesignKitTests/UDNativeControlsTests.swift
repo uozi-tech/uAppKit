@@ -232,6 +232,28 @@ final class UDNativeControlsTests: XCTestCase {
         XCTAssertEqual(control.selection, "a")
     }
 
+    func testSegmentedCanCollapseToIconsAndKeepsNames() throws {
+        let control = UDSegmentedView(selection: "a", options: [("a", "统一视图"), ("b", "并排视图")], height: 24)
+        XCTAssertEqual(control.intrinsicContentSize.height, 24)
+        let wide = control.intrinsicContentSize.width
+        control.symbol = { $0 == "a" ? "square.split.1x2" : "square.split.2x1" }
+        XCTAssertLessThan(control.intrinsicContentSize.width, wide)
+        let segments = control.subviews.compactMap { $0 as? NSButton }
+        XCTAssertEqual(segments.map { $0.accessibilityLabel() }, ["统一视图", "并排视图"])
+        XCTAssertEqual(segments.map(\.toolTip), ["统一视图", "并排视图"])
+        XCTAssertEqual(segments.map { $0.accessibilityValue() as? Int }, [1, 0])
+    }
+
+    func testPickerButtonLabelDiffersFromMenuButReadsTheChoice() {
+        let picker = UDPickerView(selection: 0, options: [(0, "不忽略"), (1, "忽略行尾的空白")], height: 24)
+        let plain = picker.intrinsicContentSize.width
+        picker.buttonLabel = { $0 == 0 ? "空" : "忽略空白" }
+        XCTAssertLessThan(picker.intrinsicContentSize.width, plain)
+        XCTAssertEqual(picker.accessibilityValue() as? String, "不忽略")
+        picker.selection = 1
+        XCTAssertEqual(picker.accessibilityValue() as? String, "忽略行尾的空白")
+    }
+
     func testStepperClampsAndDisablesTheSideAtItsBound() {
         var changes: [Int] = []
         let stepper = UDStepperView(value: 7, in: 0...8, step: 5) { changes.append($0) }

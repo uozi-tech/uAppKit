@@ -198,12 +198,20 @@ public final class UDPickerView<Value: Hashable>: UDNativeButton {
     public var placeholder: String { didSet { contentChanged() } }
     /// 用户选了另一项。
     public var onChange: ((Value) -> Void)?
+    /// 按钮上显示的字和菜单里的不一样时用（工具条上只写「空白」）。
+    public var buttonLabel: ((Value) -> String)? { didSet { contentChanged() } }
+    /// 按钮上文字的颜色；默认正文色。
+    public var labelColor: NSColor? { didSet { refresh() } }
+    /// 菜单顶上的一行说明。
+    public var menuHead: String? { get { dropdown.head } set { dropdown.head = newValue } }
 
     private let dropdown: UDDropdownMenu
     private let visualHeight: CGFloat
-    private static var font: NSFont { UDTextStyle.body.nsFont }
-    private static var padding: CGFloat { 10 }
-    private static var spacing: CGFloat { 8 }
+    /// 工具条里的矮按钮（低于 28）用小一号的字和间距。
+    private var isSmall: Bool { visualHeight < 28 }
+    private var labelFont: NSFont { isSmall ? UDNSFont.font(11.5) : UDTextStyle.body.nsFont }
+    private var padding: CGFloat { isSmall ? 8 : 10 }
+    private var spacing: CGFloat { isSmall ? 4 : 8 }
 
     /// - Parameters:
     ///   - menuAlignment: 默认向右展开；放在设置行行尾时传 `.trailing`。
@@ -242,31 +250,31 @@ public final class UDPickerView<Value: Hashable>: UDNativeButton {
     }
 
     private var selectedLabel: String? { options.first { $0.value == selection }?.label }
-    private var currentLabel: String { selectedLabel ?? placeholder }
+    private var currentLabel: String { buttonLabel?(selection) ?? selectedLabel ?? placeholder }
 
-    public override func accessibilityValue() -> Any? { currentLabel }
+    public override func accessibilityValue() -> Any? { selectedLabel ?? placeholder }
 
     private var chevronSize: CGSize { UDNativeDrawing.symbolSize("chevron.up.chevron.down", size: 9, weight: .semibold) }
 
     override var contentSize: CGSize {
-        CGSize(width: UDPanelNativeStyle.textWidth(currentLabel, font: Self.font) + Self.spacing + chevronSize.width + Self.padding * 2,
+        CGSize(width: UDPanelNativeStyle.textWidth(currentLabel, font: labelFont) + spacing + chevronSize.width + padding * 2,
                height: visualHeight)
     }
 
     override var contentOpacity: CGFloat { isEnabled ? 1 : UDPlainButtonStyle.disabledOpacity }
 
     private var visualRect: CGRect { CGRect(x: 0, y: bounds.midY - visualHeight / 2, width: bounds.width, height: visualHeight) }
-    override var shapePath: CGPath { UDNativeDrawing.roundedPath(visualRect, radius: 7) }
+    override var shapePath: CGPath { UDNativeDrawing.roundedPath(visualRect, radius: isSmall ? UD.Radius.sm : 7) }
 
     override func drawContent() {
         UDNativeDrawing.fill(shapePath, NSColor(dropdown.isOpen || showsHover ? UD.button2Hover : UD.button2))
         let chevron = chevronSize.width
-        let width = max(bounds.width - Self.padding * 2 - Self.spacing - chevron, 0)
-        UDPanelNativeStyle.drawSingleLine(currentLabel, font: Self.font, color: NSColor(selectedLabel == nil ? UD.text3 : UD.text),
-                                          x: leadingX(Self.padding, width: width), width: width, centerY: bounds.midY,
+        let width = max(bounds.width - padding * 2 - spacing - chevron, 0)
+        UDPanelNativeStyle.drawSingleLine(currentLabel, font: labelFont, color: labelColor ?? NSColor(selectedLabel == nil ? UD.text3 : UD.text),
+                                          x: leadingX(padding, width: width), width: width, centerY: bounds.midY,
                                           alignment: isRTL ? .right : .left)
         UDNativeDrawing.symbol("chevron.up.chevron.down", size: 9, weight: .semibold, color: NSColor(UD.text3),
-                               center: CGPoint(x: leadingX(bounds.width - Self.padding - chevron, width: chevron) + chevron / 2,
+                               center: CGPoint(x: leadingX(bounds.width - padding - chevron, width: chevron) + chevron / 2,
                                                y: bounds.midY))
     }
 }
