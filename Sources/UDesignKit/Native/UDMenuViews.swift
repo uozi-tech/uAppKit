@@ -92,7 +92,7 @@ public final class UDMenuView: NSView {
 /// button.onPress = { [weak button] in button.map(menu.toggle(from:)) }
 /// ```
 ///
-/// 菜单每次展开时现取，`↑ ↓ ↩` 可选、ESC 和点外面收起。锚点离开窗口时自动收起。
+/// 菜单每次展开时现取，开着时 `items` 读到的 `@Observable` 属性变了也跟着变；`↑ ↓ ↩` 可选、ESC 和点外面收起。锚点离开窗口时自动收起。
 @MainActor
 public final class UDDropdownMenu {
     public var width: CGFloat
@@ -104,6 +104,7 @@ public final class UDDropdownMenu {
 
     private let host = UDPanelHost()
     private var tracker: UDPanelAnchorTracker?
+    private var observation: UDObservation?
 
     /// - Parameter alignment: `.leading` 和按钮左边对齐、向右展开；按钮贴着右边（设置行行尾）时用 `.trailing`。
     ///   离屏幕边缘太近时会自动推回屏幕内。
@@ -134,12 +135,19 @@ public final class UDDropdownMenu {
             return (surface, NSSize(width: size.width + UDPanelHost.inset * 2, height: size.height + UDPanelHost.inset * 2))
         }
         guard isOpen else { return }
+        // 展开时才去读的内容（标签、分支）读到后，开着的菜单跟着变。
+        observation = UDObservation { [weak self, weak menu] in
+            guard let self, let menu else { return }
+            menu.items = items()
+            host.contentSizeChanged(menu.size(available: host.availableHeight))
+        }
         tracker = UDPanelAnchorTracker(anchor, onMove: { [weak self] in self?.host.reposition() }, onLeave: { [weak self] in self?.close() })
         onOpenChange?(true)
     }
 
     public func close() {
         guard isOpen else { return }
+        observation = nil
         host.close()
         tracker = nil
         onOpenChange?(false)

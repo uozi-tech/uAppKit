@@ -114,6 +114,23 @@ final class UDNativeOverlayTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(window.childWindows?.first).frame.minX, before + 60, accuracy: 0.5)
     }
 
+    /// 展开后才读到的标签、分支要进到开着的菜单里，面板跟着变高。
+    func testOpenMenuFollowsItsData() async throws {
+        let labels = MenuLabels()
+        let window = makeWindow()
+        let button = NSView(frame: NSRect(x: 200, y: 300, width: 80, height: 24))
+        window.contentView?.addSubview(button)
+        let dropdown = UDDropdownMenu { labels.names.map { UDMenuItem(label: $0) {} } }
+        dropdown.open(from: button)
+        let panel = try XCTUnwrap(window.childWindows?.first)
+        let before = panel.frame
+        labels.names = ["bug", "feature", "docs"]
+        for _ in 0..<50 where panel.frame.height == before.height { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertGreaterThan(panel.frame.height, before.height + 30)
+        XCTAssertEqual(panel.frame.maxY, before.maxY, accuracy: 0.5, "贴着按钮的那条边不动")
+        dropdown.close()
+    }
+
     func testLongMenuScrollsInsteadOfGrowing() {
         let menu = UDMenuView(head: "模型", items: (0..<100).map { UDMenuItem(label: "项 \($0)") {} })
         XCTAssertLessThan(menu.size().height, UDMenu.defaultMaxHeight + 60)
@@ -381,5 +398,10 @@ final class UDNativeOverlayTests: XCTestCase {
         XCTAssertFalse(panel.isOpen, "锚点离开窗口后应收起")
         XCTAssertEqual(changes, [true, false, true, false])
     }
+}
+
+@MainActor @Observable
+private final class MenuLabels {
+    var names = ["正在读取…"]
 }
 #endif
