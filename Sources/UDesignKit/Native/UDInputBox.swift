@@ -192,23 +192,15 @@ public class UDInputView: NSView {
         onFocusChange?(focused)
     }
 
-    /// 回车 / esc 没人处理时，按下窗口里挂着同一个键的按钮（「保存」「取消」）。
-    ///
-    /// 输入控件会先吃掉这两个键。不能靠 `window.performKeyEquivalent`：正在编辑文字时
-    /// `NSButton` 不认不带修饰键的快捷键，实测返回 false，所以自己找。
+    /// 回车 / esc 没人处理时，按下挂着同一个键的按钮（「保存」「取消」）；在弹窗里只找弹窗自己的。
     final func pressButton(withKey key: String) -> Bool {
-        func find(in view: NSView) -> NSButton? {
-            if view.isHidden { return nil }
-            if let button = view as? NSButton, button.isEnabled, button.keyEquivalent == key,
-               button.keyEquivalentModifierMask.isDisjoint(with: [.command, .option, .control, .shift]) { return button }
-            for child in view.subviews {
-                if let button = find(in: child) { return button }
-            }
-            return nil
+        var root = window?.contentView
+        var view = superview
+        while let current = view {
+            if current is UDModalView { root = current; break }
+            view = current.superview
         }
-        guard let button = window?.contentView.flatMap(find) else { return false }
-        button.performClick(nil)
-        return true
+        return root.map { UDKeyButton.press(key, in: $0) } ?? false
     }
 
     // MARK: 说明文字
@@ -233,6 +225,28 @@ public class UDInputView: NSView {
         for caption in [labelView, errorView] where caption.preferredMaxLayoutWidth != bounds.width {
             caption.preferredMaxLayoutWidth = bounds.width
         }
+    }
+}
+
+/// 找到并按下挂着某个快捷键的按钮。
+///
+/// 输入控件会先吃掉回车和 esc。不能靠 `window.performKeyEquivalent`：正在编辑文字时 `NSButton` 不认不带修饰键的
+/// 快捷键，实测返回 false，所以自己找。
+@MainActor
+enum UDKeyButton {
+    static func press(_ key: String, in root: NSView) -> Bool {
+        func find(_ view: NSView) -> NSButton? {
+            if view.isHidden { return nil }
+            if let button = view as? NSButton, button.isEnabled, button.keyEquivalent == key,
+               button.keyEquivalentModifierMask.isDisjoint(with: [.command, .option, .control, .shift]) { return button }
+            for child in view.subviews {
+                if let button = find(child) { return button }
+            }
+            return nil
+        }
+        guard let button = find(root) else { return false }
+        button.performClick(nil)
+        return true
     }
 }
 

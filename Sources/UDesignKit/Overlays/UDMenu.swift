@@ -233,7 +233,7 @@ private struct UDMenuNativeList: NSViewRepresentable {
     let keyRouter: UDPanelKeyRouter?
     let dismiss: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> UDMenuListController { UDMenuListController() }
 
     func makeNSView(context: Context) -> UDPanelNativeScrollView {
         let coord = context.coordinator
@@ -261,210 +261,211 @@ private struct UDMenuNativeList: NSViewRepresentable {
         return CGSize(width: width, height: proposal.height ?? totalHeight)
     }
 
-    static func dismantleNSView(_ nsView: UDPanelNativeScrollView, coordinator: Coordinator) {
+    static func dismantleNSView(_ nsView: UDPanelNativeScrollView, coordinator: UDMenuListController) {
         nsView.unregisterKeyRouter()
     }
+}
 
-    @MainActor
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-        private static let cellID = NSUserInterfaceItemIdentifier("UDesignKit.UDMenu.cell")
+/// 菜单行列表的数据源与交互：悬停、点击、↑ ↓ ↩。SwiftUI 的 `UDMenu` 和 AppKit 的 `UDMenuView` 共用。
+@MainActor
+final class UDMenuListController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    private static let cellID = NSUserInterfaceItemIdentifier("UDesignKit.UDMenu.cell")
 
-        var dismiss: () -> Void = {}
-        private var scrollView: UDPanelNativeScrollView?
-        private var rows: [UDMenuRowEntry] = []
-        private var rowHeights: [CGFloat] = []
-        private var totalHeight: CGFloat = 0
-        private var rowIndexByKey: [String: Int] = [:]
-        private var navigableKeys: [String] = []
-        private var firstActiveNavigableKey: String?
-        private var appliedWidth: CGFloat = -1
-        private var appliedAccent: AccentColor?
-        private var didInitialScroll = false
+    var dismiss: () -> Void = {}
+    private var scrollView: UDPanelNativeScrollView?
+    private var rows: [UDMenuRowEntry] = []
+    private var rowHeights: [CGFloat] = []
+    private var totalHeight: CGFloat = 0
+    private var rowIndexByKey: [String: Int] = [:]
+    private var navigableKeys: [String] = []
+    private var firstActiveNavigableKey: String?
+    private var appliedWidth: CGFloat = -1
+    private var appliedAccent: AccentColor?
+    private var didInitialScroll = false
 
-        /// 当前高亮行键（鼠标悬停与 ↑ ↓ 共用），不走 SwiftUI `@State`。
-        private(set) var highlightedKey: String?
+    /// 当前高亮行键（鼠标悬停与 ↑ ↓ 共用），不走 SwiftUI `@State`。
+    private(set) var highlightedKey: String?
 
-        func makeScrollView() -> UDPanelNativeScrollView {
-            if let scrollView { return scrollView }
-            let scroll = UDPanelNativeScrollView(columnIdentifier: "UDesignKit.UDMenu.column")
-            let table = scroll.tableView
-            table.dataSource = self
-            table.delegate = self
-            table.rowHeight = UDMenuLayout.singleLineItemHeight
-            table.onHoverRow = { [weak self] row in self?.handleHover(row: row) }
-            table.onClickRow = { [weak self] row in self?.handleClick(row: row) }
-            scroll.onLayoutReady = { [weak self] in self?.handleLayoutReady() }
-            self.scrollView = scroll
-            return scroll
+    func makeScrollView() -> UDPanelNativeScrollView {
+        if let scrollView { return scrollView }
+        let scroll = UDPanelNativeScrollView(columnIdentifier: "UDesignKit.UDMenu.column")
+        let table = scroll.tableView
+        table.dataSource = self
+        table.delegate = self
+        table.rowHeight = UDMenuLayout.singleLineItemHeight
+        table.onHoverRow = { [weak self] row in self?.handleHover(row: row) }
+        table.onClickRow = { [weak self] row in self?.handleClick(row: row) }
+        scroll.onLayoutReady = { [weak self] in self?.handleLayoutReady() }
+        self.scrollView = scroll
+        return scroll
+    }
+
+    func apply(payload: UDMenuPayload, width: CGFloat, accent: AccentColor) {
+        let newRows = payload.rows
+        let metrics = payload.metrics(forWidth: width)
+        let widthChanged = abs(appliedWidth - width) > 0.5
+        let accentChanged = appliedAccent != nil && appliedAccent != accent
+        let structureChanged = widthChanged
+            || rows.count != newRows.count
+            || zip(rows, newRows).contains { $0.key != $1.key }
+            || zip(rowHeights, metrics.heights).contains { abs($0 - $1) > 0.5 }
+
+        let oldVisuals = rows.map(\.visual)
+        rows = newRows
+        rowHeights = metrics.heights
+        totalHeight = metrics.total
+        appliedWidth = width
+        appliedAccent = accent
+
+        rebuildIndices()
+
+        if let key = highlightedKey, rowIndexByKey[key] == nil {
+            highlightedKey = nil
         }
 
-        func apply(payload: UDMenuPayload, width: CGFloat, accent: AccentColor) {
-            let newRows = payload.rows
-            let metrics = payload.metrics(forWidth: width)
-            let widthChanged = abs(appliedWidth - width) > 0.5
-            let accentChanged = appliedAccent != nil && appliedAccent != accent
-            let structureChanged = widthChanged
-                || rows.count != newRows.count
-                || zip(rows, newRows).contains { $0.key != $1.key }
-                || zip(rowHeights, metrics.heights).contains { abs($0 - $1) > 0.5 }
+        guard let scrollView else { return }
+        scrollView.updateColumnWidth(width)
+        let table = scrollView.tableView
 
-            let oldVisuals = rows.map(\.visual)
-            rows = newRows
-            rowHeights = metrics.heights
-            totalHeight = metrics.total
-            appliedWidth = width
-            appliedAccent = accent
-
-            rebuildIndices()
-
-            if let key = highlightedKey, rowIndexByKey[key] == nil {
-                highlightedKey = nil
-            }
-
-            guard let scrollView else { return }
-            scrollView.updateColumnWidth(width)
-            let table = scrollView.tableView
-
-            if structureChanged {
-                table.reloadData()
-            } else {
-                table.enumerateAvailableRowViews { rowView, index in
-                    guard index >= 0, index < rows.count else { return }
-                    let visualChanged = index >= oldVisuals.count || oldVisuals[index] != rows[index].visual
-                    if visualChanged || accentChanged,
-                       let cell = rowView.view(atColumn: 0) as? UDMenuNativeCellView {
-                        configure(cell, at: index)
-                        if accentChanged { cell.needsDisplay = true }
-                    }
-                }
-            }
-            scrollView.updateOverflowState(totalContentHeight: totalHeight)
-            performInitialScrollIfNeeded()
-        }
-
-        private func rebuildIndices() {
-            rowIndexByKey.removeAll(keepingCapacity: true)
-            rowIndexByKey.reserveCapacity(rows.count)
-            navigableKeys.removeAll(keepingCapacity: true)
-            firstActiveNavigableKey = nil
-            for (index, row) in rows.enumerated() {
-                rowIndexByKey[row.key] = index
-                if !row.visual.isDivider && row.action != nil {
-                    navigableKeys.append(row.key)
-                    if firstActiveNavigableKey == nil, row.visual.active {
-                        firstActiveNavigableKey = row.key
-                    }
+        if structureChanged {
+            table.reloadData()
+        } else {
+            table.enumerateAvailableRowViews { rowView, index in
+                guard index >= 0, index < rows.count else { return }
+                let visualChanged = index >= oldVisuals.count || oldVisuals[index] != rows[index].visual
+                if visualChanged || accentChanged,
+                   let cell = rowView.view(atColumn: 0) as? UDMenuNativeCellView {
+                    configure(cell, at: index)
+                    if accentChanged { cell.needsDisplay = true }
                 }
             }
         }
+        scrollView.updateOverflowState(totalContentHeight: totalHeight)
+        performInitialScrollIfNeeded()
+    }
 
-        private func handleLayoutReady() {
-            guard let scrollView else { return }
-            scrollView.updateOverflowState(totalContentHeight: totalHeight)
-            performInitialScrollIfNeeded()
-        }
-
-        private func performInitialScrollIfNeeded() {
-            guard !didInitialScroll, let scrollView, scrollView.bounds.height > 0.5 else { return }
-            guard totalHeight > scrollView.bounds.height + 0.5 else { return }
-            guard let activeIndex = rows.firstIndex(where: { !$0.visual.isDivider && ($0.visual.active || $0.visual.checked) }) else {
-                return
+    private func rebuildIndices() {
+        rowIndexByKey.removeAll(keepingCapacity: true)
+        rowIndexByKey.reserveCapacity(rows.count)
+        navigableKeys.removeAll(keepingCapacity: true)
+        firstActiveNavigableKey = nil
+        for (index, row) in rows.enumerated() {
+            rowIndexByKey[row.key] = index
+            if !row.visual.isDivider && row.action != nil {
+                navigableKeys.append(row.key)
+                if firstActiveNavigableKey == nil, row.visual.active {
+                    firstActiveNavigableKey = row.key
+                }
             }
-            didInitialScroll = true
-            scrollView.scrollRowToCenter(activeIndex)
         }
+    }
 
-        private func handleHover(row: Int) {
-            guard row >= 0, row < rows.count, !rows[row].visual.isDivider else {
-                setHighlightedKey(nil)
-                return
-            }
-            setHighlightedKey(rows[row].key)
+    private func handleLayoutReady() {
+        guard let scrollView else { return }
+        scrollView.updateOverflowState(totalContentHeight: totalHeight)
+        performInitialScrollIfNeeded()
+    }
+
+    private func performInitialScrollIfNeeded() {
+        guard !didInitialScroll, let scrollView, scrollView.bounds.height > 0.5 else { return }
+        guard totalHeight > scrollView.bounds.height + 0.5 else { return }
+        guard let activeIndex = rows.firstIndex(where: { !$0.visual.isDivider && ($0.visual.active || $0.visual.checked) }) else {
+            return
         }
+        didInitialScroll = true
+        scrollView.scrollRowToCenter(activeIndex)
+    }
 
-        private func handleClick(row: Int) {
-            guard row >= 0, row < rows.count else { return }
-            let entry = rows[row]
-            guard !entry.visual.isDivider, let action = entry.action else { return }
+    private func handleHover(row: Int) {
+        guard row >= 0, row < rows.count, !rows[row].visual.isDivider else {
+            setHighlightedKey(nil)
+            return
+        }
+        setHighlightedKey(rows[row].key)
+    }
+
+    private func handleClick(row: Int) {
+        guard row >= 0, row < rows.count else { return }
+        let entry = rows[row]
+        guard !entry.visual.isDivider, let action = entry.action else { return }
+        action()
+        dismiss()
+    }
+
+    func handleKey(_ key: UDPanelNavigationKey) -> Bool {
+        guard !navigableKeys.isEmpty else { return false }
+        switch key {
+        case .confirm:
+            guard let highlightedKey,
+                  let index = rowIndexByKey[highlightedKey],
+                  let action = rows[index].action
+            else { return false }
             action()
             dismiss()
-        }
-
-        func handleKey(_ key: UDPanelNavigationKey) -> Bool {
-            guard !navigableKeys.isEmpty else { return false }
-            switch key {
-            case .confirm:
-                guard let highlightedKey,
-                      let index = rowIndexByKey[highlightedKey],
-                      let action = rows[index].action
-                else { return false }
-                action()
-                dismiss()
-                return true
-            case .up, .down:
-                let next = UDMenuHighlight.next(
-                    key == .down ? .down : .up,
-                    in: navigableKeys,
-                    current: highlightedKey,
-                    selected: firstActiveNavigableKey
-                )
-                setHighlightedKey(next)
-                if let next, let index = rowIndexByKey[next] {
-                    scrollView?.tableView.scrollRowToVisible(index)
-                }
-                return true
+            return true
+        case .up, .down:
+            let next = UDMenuHighlight.next(
+                key == .down ? .down : .up,
+                in: navigableKeys,
+                current: highlightedKey,
+                selected: firstActiveNavigableKey
+            )
+            setHighlightedKey(next)
+            if let next, let index = rowIndexByKey[next] {
+                scrollView?.tableView.scrollRowToVisible(index)
             }
+            return true
         }
+    }
 
-        private func setHighlightedKey(_ key: String?) {
-            guard highlightedKey != key else { return }
-            let oldKey = highlightedKey
-            highlightedKey = key
-            guard let table = scrollView?.tableView else { return }
-            if let oldKey, let oldIndex = rowIndexByKey[oldKey],
-               let cell = table.view(atColumn: 0, row: oldIndex, makeIfNecessary: false) as? UDMenuNativeCellView {
-                cell.setHighlighted(false)
-            }
-            if let key, let newIndex = rowIndexByKey[key],
-               let cell = table.view(atColumn: 0, row: newIndex, makeIfNecessary: false) as? UDMenuNativeCellView {
-                cell.setHighlighted(true)
-            }
+    private func setHighlightedKey(_ key: String?) {
+        guard highlightedKey != key else { return }
+        let oldKey = highlightedKey
+        highlightedKey = key
+        guard let table = scrollView?.tableView else { return }
+        if let oldKey, let oldIndex = rowIndexByKey[oldKey],
+           let cell = table.view(atColumn: 0, row: oldIndex, makeIfNecessary: false) as? UDMenuNativeCellView {
+            cell.setHighlighted(false)
         }
-
-        private func configure(_ cell: UDMenuNativeCellView, at row: Int) {
-            let entry = rows[row]
-            cell.configure(visual: entry.visual, highlighted: entry.key == highlightedKey)
-            cell.onPress = entry.action == nil ? nil : { [weak self, key = entry.key] in
-                guard let self, let idx = self.rowIndexByKey[key], let action = self.rows[idx].action else { return }
-                action()
-                self.dismiss()
-            }
+        if let key, let newIndex = rowIndexByKey[key],
+           let cell = table.view(atColumn: 0, row: newIndex, makeIfNecessary: false) as? UDMenuNativeCellView {
+            cell.setHighlighted(true)
         }
+    }
 
-        // MARK: NSTableViewDataSource / NSTableViewDelegate
-
-        func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
-
-        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-            row < rowHeights.count ? rowHeights[row] : UDMenuLayout.singleLineItemHeight
+    private func configure(_ cell: UDMenuNativeCellView, at row: Int) {
+        let entry = rows[row]
+        cell.configure(visual: entry.visual, highlighted: entry.key == highlightedKey)
+        cell.onPress = entry.action == nil ? nil : { [weak self, key = entry.key] in
+            guard let self, let idx = self.rowIndexByKey[key], let action = self.rows[idx].action else { return }
+            action()
+            self.dismiss()
         }
+    }
 
-        func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+    // MARK: NSTableViewDataSource / NSTableViewDelegate
 
-        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-            UDPanelNativeRowView.dequeue(in: tableView, owner: self)
-        }
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
-        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-            let cell = (tableView.makeView(withIdentifier: Self.cellID, owner: self) as? UDMenuNativeCellView)
-                ?? {
-                    let view = UDMenuNativeCellView()
-                    view.identifier = Self.cellID
-                    return view
-                }()
-            configure(cell, at: row)
-            return cell
-        }
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        row < rowHeights.count ? rowHeights[row] : UDMenuLayout.singleLineItemHeight
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        UDPanelNativeRowView.dequeue(in: tableView, owner: self)
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let cell = (tableView.makeView(withIdentifier: Self.cellID, owner: self) as? UDMenuNativeCellView)
+            ?? {
+                let view = UDMenuNativeCellView()
+                view.identifier = Self.cellID
+                return view
+            }()
+        configure(cell, at: row)
+        return cell
     }
 }
 

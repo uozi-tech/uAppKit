@@ -35,9 +35,34 @@
 - **回车与 esc**：没设 `onSubmit` / `onCancel` 时，会按下窗口里 `keyEquivalent` 为回车 / esc 的按钮，对话框不用另外接线。
 - **宽高**：宽度一律由约束决定（`UDSearchField(width:)` 改成自己加宽度约束）；多行框的高度随内容在 `minHeight`...`maxHeight` 间变。
 
+## 第三批：下拉、菜单、弹窗
+
+| SwiftUI | AppKit |
+|---|---|
+| `UDSettingsPicker` | `UDPickerView`，默认向右展开；放在设置行行尾时传 `menuAlignment: .trailing` |
+| `UDDropdown` + `UDMenu` | `UDDropdownMenu`，`toggle(from:)` 挂到任意按钮上；菜单项仍是 `UDMenuItem` |
+| `UDModal` | `UDModalView(content:width:onDismiss:)` |
+| `UDConfirmModal` | `UDModalView.confirm(…)` |
+| `Text` | `UDLabel(_:style:color:)`，字号行高取 `UDTextStyle`（见 `typography.md`） |
+| `Image(systemName:)` | `UDSymbolView` |
+| `UDLinearBar` / `UDIndeterminateBar` | `UDLinearBarView` / `UDIndeterminateBarView` |
+
+弹窗内容用 `UDDialogStack` 拼：标题、若干行、右下按钮，边距和间距都在里面；`row` 横排、`group` 竖排、`footer` 按钮行。
+
+```swift
+let content = UDDialogStack(title: "重命名仓库", rows: [hint, field],
+                            footer: UDDialogStack.footer(message: problem, buttons: [cancel, save]))
+let modal = UDModalView(content: content, width: 400) { … }
+```
+
+- 弹窗铺满父视图，自己居中：窗口变窄时卡片跟着变窄，内容太高时在卡片里滚。
+- 弹窗弹出时接管键盘：回车按下 `keyEquivalent` 为回车的按钮，底下的列表收不到按键；关掉后焦点还给原来的控件。
+- 外壳还是 SwiftUI 时，把整个 `UDModalView` 铺进去（`NSViewRepresentable`，`sizeThatFits` 直接用提议的尺寸），
+  不要只把内容放进 `UDModal`：后者要 SwiftUI 量内容高，坑见下面「界面外壳还是 SwiftUI 时」。
+
 ## 颜色和字体
 
-颜色和字体用 `UDNSColor` / `UDNSFont`，没有收进去的颜色写 `NSColor(UD.xxx)`。
+颜色用 `UDNSColor`，没有收进去的写 `NSColor(UD.xxx)`；文字用 `UDLabel` 或 `UDTextStyle`，不写死字号。
 
 ## 写法
 
@@ -78,7 +103,7 @@ SwiftUI 会自己处理的伸缩，AppKit 要靠约束和优先级。每迁完�
 - **从右到左**：用 `leading` / `trailing` 约束，不用 `left` / `right`；控件内部已按 `userInterfaceLayoutDirection` 镜像。
 - **深浅色**：写进 `CALayer` 的 `cgColor` 不会自己变，在 `viewDidChangeEffectiveAppearance` 里重设。
 
-- **文字和按钮同一行**：旁边的文字抗压要比按钮更低（`.defaultLow`）。两边都是 490 时，长路径会把按钮挤没。
+- **文字和按钮同一行**：旁边的文字抗压要比按钮更低（`UDLabel(yieldsWidth: true)`）。两边都是 490 时，长路径会把按钮挤没。
 
 控件自身由 `UDNativeAdaptiveLayoutTests` 和 `UDNativeInputTests` 看住。
 
@@ -109,6 +134,5 @@ SwiftUI 的快捷键只认自己的 `Button`，换壳后这些快捷键可能失
 
 ## 后续批次
 
-1. 菜单、下拉、弹窗
-2. 设置页原语、侧栏行、徽标与进度
-3. AI 面板、分屏标签
+1. 设置页原语、侧栏行、徽标
+2. AI 面板、分屏标签
