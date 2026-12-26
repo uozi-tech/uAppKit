@@ -67,11 +67,15 @@ let modal = UDModalView(content: content, width: 400) { … }
 | `UDSettingsScroll` + `UDSettingsPageHeader` | `UDSettingsPageView(title:subtitle:sections:)` |
 | `UDSettingsGroup` | `UDSettingsGroupView(title:rows:footer:)`，会增减的列表用 `setRows` |
 | `UDSettingsRow` / `UDSettingsListRow` / `UDSettingsEmptyRow` | `UDSettingsRowView` / `UDSettingsListRowView` / `UDSettingsEmptyRowView` |
+| `.udSettingsNested()` / `.udSettingsRowPadding()` | `UDSettingsRowView(isNested: true)` / `UDSettingsBlockView(_:)` |
+| `UControlSettingsSections` | `UControlSettingsSectionsView`（在 `UControlKitUI`） |
 | `UDSettingsStatusLabel` / `UDSettingsInlineNote` | `UDSettingsStatusView` / `UDSettingsNoteView` |
 | `UDSettingsNumberField` / `UDSettingsMoreMenu` | `UDNumberFieldView` / `UDMoreButtonView` |
 | `UDGroupChip` / `UDCountBadge` / `UDKbd` | `UDBadgeView(chip:)` / `(count:)` / `(key:)` |
 | `UDHostDot` | `UDStatusDotView` |
 | `UDSidebarRow` | `UDSidebarRowView` |
+
+`AgentProviders` 里的 `ProviderEditorForm` 对应 `ProviderEditorFormView`（模型服务的新增 / 编辑表单）。
 
 另有 SwiftUI 版没有的 `UDRadioCardsView`（带说明的单选卡片），以及输入框右侧的 `trailingButton`（「选择…」，和框同高）。
 

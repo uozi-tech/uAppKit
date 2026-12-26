@@ -27,9 +27,9 @@ public final class UDModalView: NSView {
         wantsLayer = true
         card.translatesAutoresizingMaskIntoConstraints = false
         addSubview(card)
-        // 都低于「窗口保持当前大小」（500），弹窗不会撑住窗口。
+        // 都低于「窗口保持当前大小」（500），弹窗不会撑住窗口；又高于文字的抗压（490），长文字只能折行，撑不宽卡片。
         let ideal = card.widthAnchor.constraint(equalToConstant: width)
-        ideal.priority = UDNativeLayout.textCompression
+        ideal.priority = .init(494)
         let inset = UD.ModalCard.windowInset * 2
         let fitsWidth = card.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -inset)
         let fitsHeight = card.heightAnchor.constraint(lessThanOrEqualTo: heightAnchor, constant: -inset)

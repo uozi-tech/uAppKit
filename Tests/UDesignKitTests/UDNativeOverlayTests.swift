@@ -310,5 +310,22 @@ final class UDNativeOverlayTests: XCTestCase {
         XCTAssertEqual(UDLinearBarView(progress: 1.4).accessibilityValue() as? Double, 1)
         XCTAssertEqual(UDLinearBarView(progress: 0.4).accessibilityValue() as? Double, 0.4)
     }
+
+    func testLongTextWrapsInsteadOfWideningTheModal() {
+        let long = String(repeating: "很长的说明文字 a long explanation ", count: 6)
+        let labels = [UDLabel(long, style: .note), UDTextFieldView(label: "令牌", errorMessage: long), UDLabel(long)]
+        let modal = UDModalView(content: UDDialogStack(rows: labels), width: 440) {}
+        modal.frame = NSRect(x: 0, y: 0, width: 1000, height: 700)
+        modal.layoutSubtreeIfNeeded()
+        XCTAssertEqual(modal.subviews[0].frame.width, 440, accuracy: 0.5)
+    }
+
+    func testLabelKeepsAlignmentAfterTextChanges() throws {
+        let label = UDLabel("a")
+        label.alignment = .center
+        label.text = "b"
+        let style = try XCTUnwrap(label.attributedStringValue.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(style.alignment, .center)
+    }
 }
 #endif

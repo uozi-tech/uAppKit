@@ -27,7 +27,6 @@ public final class UDSettingsPageView: NSView {
         if let title {
             let header = UDDialogStack.group([UDLabel(title, style: .page)] + (subtitle.map { [UDLabel($0, style: .note, color: UDNSColor.text3)] } ?? []),
                                              spacing: 4)
-            header.edgeInsets = NSEdgeInsets(top: 0, left: 2, bottom: 0, right: 2)
             views.insert(header, at: 0)
         }
         let column = UDDialogStack.group(views, spacing: UDSettingsMetrics.groupSpacing)
@@ -162,7 +161,7 @@ private final class UDSettingsCard: NSView {
 }
 
 /// 卡片行：左侧标题（可带说明、图标），右侧控件垂直居中。说明太长时折行，控件保持完整。
-/// 右侧控件没有自己的读屏名字时用行标题。
+/// 右侧控件没有自己的读屏名字时借行标题，左侧标题随即不再单独朗读，免得同一个名字读两遍。
 public final class UDSettingsRowView: NSView {
     public var label: String { didSet { titleLabel.text = label } }
     public var hint: String? {
@@ -175,7 +174,8 @@ public final class UDSettingsRowView: NSView {
     private let titleLabel: UDLabel
     private let hintLabel: UDLabel
 
-    public init(_ label: String, hint: String? = nil, icon: String? = nil, hintStyle: UDSettingsHintStyle = .text, trailing: NSView? = nil) {
+    public init(_ label: String, hint: String? = nil, icon: String? = nil, hintStyle: UDSettingsHintStyle = .text, isNested: Bool = false,
+                trailing: NSView? = nil) {
         self.label = label
         self.hint = hint
         titleLabel = UDLabel(label, yieldsWidth: true)
@@ -195,11 +195,51 @@ public final class UDSettingsRowView: NSView {
         let row = UDDialogStack.row(views, spacing: icon == nil ? 16 : 12)
         row.edgeInsets = NSEdgeInsets(top: UDSettingsMetrics.rowPadding, left: UDSettingsMetrics.rowInset,
                                       bottom: UDSettingsMetrics.rowPadding, right: UDSettingsMetrics.rowInset)
+        if isNested {
+            row.edgeInsets.left += UDSettingsMetrics.nestedIndent
+            addNestedMark()
+        }
         embed(row)
         heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        if let trailing, trailing is NSControl || trailing.isAccessibilityElement(), trailing.accessibilityLabel()?.isEmpty != false {
+        if let trailing, trailing is NSControl || trailing.isAccessibilityElement(),
+           ["", label].contains(trailing.accessibilityLabel() ?? "") {
             trailing.setAccessibilityLabel(label)
+            titleLabel.setAccessibilityElement(false)
+            titleLabel.cell?.setAccessibilityElement(false)
         }
+    }
+
+    @available(*, unavailable)
+    public required init?(coder: NSCoder) { fatalError("DesignKit 控件不从 nib 加载") }
+}
+
+extension UDSettingsRowView {
+    /// 子项缩进处的「↳」。
+    private func addNestedMark() {
+        let mark = UDSymbolView("arrow.turn.down.right", size: 10, weight: .medium, color: UDNSColor.text4)
+        mark.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(mark)
+        NSLayoutConstraint.activate([
+            mark.centerXAnchor.constraint(equalTo: leadingAnchor, constant: UDSettingsMetrics.rowInset + UDSettingsMetrics.nestedIndent / 2),
+            mark.centerYAnchor.constraint(equalTo: topAnchor, constant: 20),
+        ])
+    }
+}
+
+/// 卡片里自由排版的一块（输入框加按钮之类）：只给统一的行内边距。
+public final class UDSettingsBlockView: NSView {
+    public init(_ content: NSView) {
+        super.init(frame: .zero)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        let (inset, padding) = (UDSettingsMetrics.rowInset, UDSettingsMetrics.rowPadding)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
+            content.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: padding),
+            content.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ])
     }
 
     @available(*, unavailable)

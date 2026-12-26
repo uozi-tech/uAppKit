@@ -35,10 +35,13 @@ public final class UDLabel: NSTextField {
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("DesignKit 控件不从 nib 加载") }
 
+    public override var alignment: NSTextAlignment { didSet { if alignment != oldValue { apply() } } }
+
     private func apply() {
         var attributes = style.attributes(color: color)
         if let paragraph = (attributes[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
             paragraph.lineBreakMode = lineBreakMode
+            paragraph.alignment = alignment
             attributes[.paragraphStyle] = paragraph
         }
         attributedStringValue = NSAttributedString(string: text, attributes: attributes)
