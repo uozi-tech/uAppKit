@@ -329,5 +329,29 @@ final class UDNativeOverlayTests: XCTestCase {
         let style = try XCTUnwrap(label.attributedStringValue.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
         XCTAssertEqual(style.alignment, .center)
     }
+
+    func testSplitButtonRunsMainActionAndOpensMenuSeparately() throws {
+        var presses = 0
+        let split = UDSplitButtonView("拉取 ↓3", systemImage: "arrow.down.to.line", menuTitle: "更多") { [UDMenuItem(label: "获取") {}] }
+        split.onPress = { presses += 1 }
+        let window = makeWindow()
+        window.contentView!.addSubview(split)
+        split.frame = NSRect(origin: NSPoint(x: 20, y: 60), size: split.fittingSize)
+        split.layoutSubtreeIfNeeded()
+        XCTAssertEqual(split.frame.height, 26, accuracy: 0.5)
+        let buttons = split.subviews[0].subviews.compactMap { $0 as? NSButton }
+        XCTAssertEqual(buttons.map { $0.accessibilityLabel() }, ["拉取 ↓3", "更多"])
+        buttons[0].performClick(nil)
+        XCTAssertEqual(presses, 1)
+        split.isEnabled = false
+        buttons[0].performClick(nil)
+        XCTAssertEqual(presses, 1)
+        buttons[1].performClick(nil)
+        XCTAssertEqual(window.childWindows?.count, 1, "主动作不可用时菜单仍能展开")
+        split.removeFromSuperview()
+        XCTAssertTrue(window.childWindows?.isEmpty ?? true)
+        split.isSpinning = true
+        split.isSpinning = false
+    }
 }
 #endif
