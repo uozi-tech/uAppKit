@@ -75,7 +75,7 @@ public final class UDTextFieldView: UDInputView {
     }
 }
 
-/// `UDSearchField` 的 AppKit 版：放大镜 + 输入 + 可选的「⌘ K」提示。宽度由约束决定，高 32。
+/// `UDSearchField` 的 AppKit 版：放大镜 + 输入 + 可选的「⌘ K」提示。宽度由约束决定，默认高 32。
 /// 「⌘ K」只是提示，快捷键由使用方注册。`text` / `onChange` 的约定同 `UDTextFieldView`。
 public final class UDSearchFieldView: UDInputView {
     public var text: String {
@@ -101,8 +101,9 @@ public final class UDSearchFieldView: UDInputView {
     private let glass = UDSearchGlass()
     private let chip = UDHotkeyChip()
 
+    /// - Parameter height: 放进矮工具栏时和旁边的按钮取一样高（26 / 28）。
     public init(text: String = "", placeholder: String = String(localized: "搜索", bundle: ModuleBundle.bundle),
-                showsHotkeyChip: Bool = true, showsFocusRing: Bool = true, onChange: ((String) -> Void)? = nil) {
+                showsHotkeyChip: Bool = true, showsFocusRing: Bool = true, height: CGFloat = 32, onChange: ((String) -> Void)? = nil) {
         self.placeholder = placeholder
         self.showsHotkeyChip = showsHotkeyChip
         super.init(label: nil, errorMessage: nil, showsFocusRing: showsFocusRing)
@@ -113,7 +114,7 @@ public final class UDSearchFieldView: UDInputView {
         line.onReturn = { [weak self] in self?.onSubmit }
         line.onFocusChange = { [weak self] in self?.glass.isActive = $0 }
         [glass, line, chip].forEach(box.addSubview)
-        box.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        box.heightAnchor.constraint(equalToConstant: height).isActive = true
         box.layoutContent = { [weak self] in self?.layoutContent(in: $0) }
         updateAccessibilityName()
     }

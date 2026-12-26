@@ -129,6 +129,30 @@ final class UDNativeSettingsTests: XCTestCase {
         XCTAssertLessThan(chip.frame.width, chip.intrinsicContentSize.width)
     }
 
+    func testSearchFieldHeightAndIconSize() {
+        let search = UDSearchFieldView(height: 26), standard = UDSearchFieldView()
+        _ = host(UDDialogStack.group([search, standard, UDDialogStack.spacer()]), width: 240)
+        XCTAssertEqual(search.frame.height, 26, accuracy: 0.5)
+        XCTAssertEqual(standard.frame.height, 32, accuracy: 0.5)
+        let icon = UDIconRefImageView(.sf("folder"), size: 14)
+        XCTAssertEqual(icon.intrinsicContentSize, NSSize(width: 14, height: 14))
+        icon.size = 18
+        XCTAssertEqual(icon.intrinsicContentSize.width, 18)
+    }
+
+    func testAccentSwatchesReportOnlyUserChanges() {
+        var changes: [AccentColor] = []
+        let view = UDAccentSwatchesView(selection: .blue) { changes.append($0) }
+        let buttons = view.subviews[0].subviews.compactMap { $0 as? NSButton }
+        XCTAssertEqual(buttons.count, AccentColor.allCases.count)
+        view.selection = .green
+        XCTAssertEqual(changes, [])
+        XCTAssertEqual(buttons.map { $0.isAccessibilitySelected() }, AccentColor.allCases.map { $0 == .green })
+        buttons[AccentColor.allCases.firstIndex(of: .red)!].performClick(nil)
+        XCTAssertEqual(changes, [.red])
+        XCTAssertEqual(view.selection, .red)
+    }
+
     func testRailButtonKeepsSizeAndReportsSelection() {
         var presses = 0
         let button = UDRailButtonView("历史", symbol: "clock", selectedSymbol: "clock.fill") { presses += 1 }

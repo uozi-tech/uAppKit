@@ -74,6 +74,8 @@ let modal = UDModalView(content: content, width: 400) { … }
 | `UDGroupChip` / `UDCountBadge` / `UDKbd` | `UDBadgeView(chip:)` / `(count:)` / `(key:)` |
 | `UDHostDot` | `UDStatusDotView` |
 | `UDSidebarRow` | `UDSidebarRowView` |
+| `UIcon` / `UIconRefView` | `UDIconRefImageView` |
+| `UDAccentSwatches` | `UDAccentSwatchesView` |
 
 `AgentProviders` 里的 `ProviderEditorForm` 对应 `ProviderEditorFormView`（模型服务的新增 / 编辑表单）。
 
