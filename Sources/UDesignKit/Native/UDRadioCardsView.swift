@@ -88,7 +88,11 @@ final class UDRadioCard: UDNativeButton {
     override var shapePath: CGPath { UDNativeDrawing.roundedPath(bounds, radius: UD.Radius.md) }
 
     override func drawContent() {
-        UDNativeDrawing.fill(shapePath, NSColor(isSelected ? UD.rowSelected : (showsHover ? UD.rowHover : UD.uw02)))
+        if isSelected || showsHover { UDNativeDrawing.fill(shapePath, NSColor(isSelected ? UD.rowSelected : UD.rowHover)) }
+        // 没选中的卡片用细边框，不铺灰底。
+        if !isSelected {
+            UDNativeDrawing.stroke(UDNativeDrawing.roundedPath(bounds.insetBy(dx: 0.5, dy: 0.5), radius: UD.Radius.md - 0.5), NSColor(UD.border), width: 1)
+        }
         let titleHeight = height(title, Self.titleFont)
         let firstLine = UDPanelNativeStyle.singleLineHeight(Self.titleFont)
         UDNativeDrawing.symbol(isSelected ? "largecircle.fill.circle" : "circle", size: Self.dot, weight: .regular,
