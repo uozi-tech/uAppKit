@@ -108,6 +108,7 @@ public final class UPaneGroupView<Payload>: NSView {
         self.splitButtonIcon = splitButtonIcon
         self.dragState = dragState
         super.init(frame: .zero)
+        wantsLayer = true
         for plane in [chromePlane, contentPlane, overlayPlane, splitterPlane] { addSubview(plane) }
     }
 
@@ -116,9 +117,11 @@ public final class UPaneGroupView<Payload>: NSView {
 
     public override var isFlipped: Bool { true }
 
-    public override func draw(_ dirtyRect: NSRect) {
-        NSColor(style.areaBackground).setFill()
-        bounds.fill()
+    // 只设图层底色：整块区域大小的位图，拉伸窗口时每一帧重画、重传一遍要零点几毫秒。
+    public override var wantsUpdateLayer: Bool { true }
+
+    public override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = NSColor(style.areaBackground).cgColor }
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -310,6 +313,8 @@ public final class UPaneGroupView<Payload>: NSView {
 
     public override func layout() {
         super.layout()
+        // 还没有大小：往里缩会得到无穷大的矩形。
+        guard !bounds.isEmpty else { return }
         for plane in subviews { plane.frame = bounds }
         let layout = model.root.frames(in: bounds)
         totalLengths = Dictionary(layout.splitters.map { ($0.splitID, $0.totalLength) }, uniquingKeysWith: { $1 })
@@ -344,20 +349,34 @@ final class PanePlaneView: NSView {
     }
 }
 
+private extension CGSize {
+    /// 够摆一块正经内容。窗口还没排完时会先给几十点宽的中间尺寸，按它排只会报约束冲突。
+    var isUsable: Bool { width >= 60 && height >= 40 }
+}
+
 final class PaneHostView: NSView {
+    private let content: NSView
+
     init(_ content: NSView) {
+        self.content = content
         super.init(frame: .zero)
         clipsToBounds = true
         content.translatesAutoresizingMaskIntoConstraints = true
         content.autoresizingMask = [.width, .height]
-        content.frame = bounds
-        addSubview(content)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("DesignKit 控件不从 nib 加载") }
 
     override var isFlipped: Bool { true }
+
+    /// 有了大小再放内容：内容用约束排的话，按零宽零高排会报一串约束冲突，打开一扇窗口多花几十毫秒。
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        guard content.superview !== self, newSize.isUsable else { return }
+        content.frame = bounds
+        addSubview(content)
+    }
 }
 
 /// 自绘、颜色跟随深浅色和强调色的薄视图。
@@ -379,8 +398,11 @@ class PaneDrawingView: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// 大小变了要不要重画。内容能拉伸、或什么都没画的，不用。
+    var redrawsOnResize: Bool { true }
+
     override func setFrameSize(_ newSize: NSSize) {
-        if newSize != frame.size { needsDisplay = true }
+        if newSize != frame.size, redrawsOnResize { needsDisplay = true }
         super.setFrameSize(newSize)
     }
 
@@ -470,6 +492,7 @@ final class PaneChromeView: NSView {
         } else if emptyView == nil, let view = makeEmptyView() {
             view.translatesAutoresizingMaskIntoConstraints = true
             view.autoresizingMask = []
+            view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
             addSubview(view)
             emptyView = view
             needsLayout = true
@@ -479,7 +502,8 @@ final class PaneChromeView: NSView {
     override func layout() {
         super.layout()
         header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: header.height)
-        emptyView?.frame = UPaneGroupGeometry.rect(bounds, insetBy: bodyInsets)
+        let body = UPaneGroupGeometry.rect(bounds, insetBy: bodyInsets)
+        if body.size.isUsable { emptyView?.frame = body }
     }
 }
 
@@ -533,19 +557,42 @@ final class PaneFrameView: PaneDrawingView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    override func draw(_ dirtyRect: NSRect) {
+    // 四角固定、中间拉伸的一小张图：面板多大都用同一张，拉伸窗口时不用重画。
+    override var redrawsOnResize: Bool { false }
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        guard let layer else { return }
+        guard isWell || showsRing else { return layer.contents = nil }
         let radius = isWell ? UPaneWellMetrics.radius : 6
+        // 连续曲率的圆角比半径伸得更远。
+        let margin = ceil(radius * 1.6) + 1, side = margin * 2 + 1, scale = window?.backingScaleFactor ?? 2
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: true) { [self] rect in
+            paint(rect, radius: radius)
+            return true
+        }
+        effectiveAppearance.performAsCurrentDrawingAppearance { layer.contents = image.layerContents(forContentsScale: scale) }
+        layer.contentsScale = scale
+        layer.contentsCenter = CGRect(x: margin / side, y: margin / side, width: 1 / side, height: 1 / side)
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
+    }
+
+    private func paint(_ bounds: NSRect, radius: CGFloat) {
         if isWell, let context = NSGraphicsContext.current?.cgContext {
             context.addRect(bounds)
             context.addPath(UDNativeDrawing.roundedPath(bounds, radius: radius))
             context.setFillColor(NSColor(UPaneWellMetrics.cardFill).cgColor)
             context.fillPath(using: .evenOdd)
-            if isSplit { ring(radius, NSColor(UPaneWellMetrics.paneRing), width: 1) }
+            if isSplit { ring(bounds, radius, NSColor(UPaneWellMetrics.paneRing), width: 1) }
         }
-        if showsRing { ring(radius, NSColor(UD.accentLine), width: 1.5) }
+        if showsRing { ring(bounds, radius, NSColor(UD.accentLine), width: 1.5) }
     }
 
-    private func ring(_ radius: CGFloat, _ color: NSColor, width: CGFloat) {
+    private func ring(_ bounds: NSRect, _ radius: CGFloat, _ color: NSColor, width: CGFloat) {
         UDNativeDrawing.stroke(UDNativeDrawing.roundedPath(bounds.insetBy(dx: width / 2, dy: width / 2), radius: radius - width / 2), color, width: width)
     }
 }
@@ -585,6 +632,11 @@ final class PaneDropView: PaneDrawingView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    // 没有拖放时什么都不画，也就不留一张和面板一样大的位图。
+    override var redrawsOnResize: Bool { zone != nil }
+    override var wantsUpdateLayer: Bool { zone == nil }
+    override func updateLayer() { layer?.contents = nil }
 
     private func isOverStrip(_ sender: any NSDraggingInfo) -> Bool { convert(sender.draggingLocation, from: nil).y < stripHeight }
 

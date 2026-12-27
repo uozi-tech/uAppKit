@@ -207,5 +207,38 @@ final class UPaneGroupViewTests: XCTestCase {
         XCTAssertEqual(changes, [group])
         XCTAssertEqual(area.panes.values.filter { !$0.host.isHidden }.count, 1)
     }
+
+    /// 窗口没排完时面板会先拿到零或几十点宽的中间尺寸：那时不放内容，有了能用的大小才放，并且铺满。
+    func testPaneContentWaitsForUsableSize() {
+        let content = NSView(), host = PaneHostView(content)
+        XCTAssertNil(content.superview)
+        host.setFrameSize(NSSize(width: 20, height: 600))
+        XCTAssertNil(content.superview, "中间尺寸就放进去了")
+        host.setFrameSize(NSSize(width: 400, height: 300))
+        XCTAssertTrue(content.superview === host)
+        XCTAssertEqual(content.frame, host.bounds)
+        host.setFrameSize(NSSize(width: 500, height: 200))
+        XCTAssertEqual(content.frame, host.bounds)
+    }
+
+    /// 边框是一张可拉伸的小图，和面板多大无关；没有边框、没有拖放时不留位图。
+    func testPaneFrameUsesOneStretchableImage() throws {
+        let frame = PaneFrameView(isWell: true, showsActiveRing: true)
+        frame.wantsLayer = true
+        frame.setFrameSize(NSSize(width: 600, height: 400))
+        frame.updateLayer()
+        let layer = try XCTUnwrap(frame.layer)
+        XCTAssertNotNil(layer.contents)
+        XCTAssertLessThan(layer.contentsCenter.width, 0.2, "中间要能拉伸")
+        frame.needsDisplay = false
+        frame.setFrameSize(NSSize(width: 900, height: 700))
+        XCTAssertFalse(frame.needsDisplay, "拉伸时又重画了")
+
+        let plain = PaneFrameView(isWell: false, showsActiveRing: true)
+        plain.wantsLayer = true
+        plain.setFrameSize(NSSize(width: 600, height: 400))
+        plain.updateLayer()
+        XCTAssertNil(plain.layer?.contents)
+    }
 }
 #endif
