@@ -134,6 +134,7 @@ observation = UDObservation { [weak self] in
 - 透出窗口后面的 `NSVisualEffectView`（默认的 `.behindWindow`）要用 `maskImage` 裁圆角。图层的 `cornerRadius` 裁不到它，四角会露出直角的底。
   `.withinWindow` 的不受影响，图层圆角就够。
 - 自己在透明窗口里画落影时，四周至少留「2.5 倍半径 + 偏移」，否则阴影会在窗口边上被切成直边。`UDPanelHost.inset` 就是这么定的。
+- 浮层不用系统的窗口阴影（`hasShadow`）：它沿轮廓自带一圈深色的线。自己画，浓度取 `UD.panelShadowOpacity`，深浅色相同。
 
 ## 自适应
 

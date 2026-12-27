@@ -50,6 +50,9 @@ public extension UD {
         case menu
     }
 
+    /// 下拉、菜单等浮层（`.md`）的投影浓度，深浅色相同。原生版浮层也用它。
+    nonisolated static let panelShadowOpacity = 0.12
+
     /// 旧的模态卡片投影色：暗夜保留浮层深度，日间透明（靠描边分界）。
     /// 新写的自绘弹层用 `UDModal` / `udModalCard()`（不描边、四周均匀投影），别再配这个色。
     nonisolated static let modalShadowColor = dyn(.black(0.6), .black(0))
@@ -82,10 +85,8 @@ private struct UDShadowModifier: ViewModifier {
             return dark
                 ? UDShadowLayer(opacity: 0.34, radius: 4, y: 2)
                 : UDShadowLayer(opacity: 0.10, radius: 4, y: 2)
-        case .md:   // CSS 0 8 24 -12 · 深 0.50 / 浅 0.14
-            return dark
-                ? UDShadowLayer(opacity: 0.42, radius: 12, y: 8)
-                : UDShadowLayer(opacity: 0.12, radius: 12, y: 8)
+        case .md:   // CSS 0 8 24 -12 · 浅 0.14。深色不加重：浮层有细边框分界，阴影一重就像多了一圈黑边（2026-12-27 定）。
+            return UDShadowLayer(opacity: UD.panelShadowOpacity, radius: 12, y: 8)
         case .lg:   // CSS 0 16 40 -16 · 深 0.55 / 浅 0.18
             return dark
                 ? UDShadowLayer(opacity: 0.46, radius: 20, y: 16)

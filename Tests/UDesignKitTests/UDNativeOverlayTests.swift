@@ -75,6 +75,7 @@ final class UDNativeOverlayTests: XCTestCase {
         let surface = try XCTUnwrap(window.childWindows?.first?.contentView)
         surface.layoutSubtreeIfNeeded()
         let shadow = try XCTUnwrap(surface.layer?.sublayers?.first { $0.shadowOpacity > 0 })
+        XCTAssertEqual(shadow.shadowOpacity, Float(UD.panelShadowOpacity), "深浅色同一档，和 SwiftUI 版一致")
         let fade = shadow.shadowRadius * 2.5
         let reach = shadow.frame.insetBy(dx: -fade, dy: -fade).offsetBy(dx: shadow.shadowOffset.width, dy: shadow.shadowOffset.height)
         XCTAssertTrue(surface.bounds.contains(reach), "阴影 \(reach) 伸出了面板 \(surface.bounds)")

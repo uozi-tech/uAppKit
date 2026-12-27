@@ -182,15 +182,8 @@ final class UDPanelSurface: NSView {
         shadowLayer.shadowPath = UDNativeDrawing.roundedPath(shadowLayer.bounds, radius: cornerRadius)
         shadowLayer.shadowRadius = 12
         shadowLayer.shadowOffset = CGSize(width: 0, height: -8)
-        shadowLayer.shadowOpacity = isDark ? 0.42 : 0.12
+        shadowLayer.shadowOpacity = Float(UD.panelShadowOpacity)
         CATransaction.commit()
-    }
-
-    private var isDark: Bool { effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsLayout = true
     }
 }
 
