@@ -69,7 +69,8 @@ public final class UDTextAreaView: UDInputView, NSTextViewDelegate {
         super.init(label: label, errorMessage: errorMessage, showsFocusRing: showsFocusRing)
 
         editor.font = font
-        editor.string = text
+        // 空文字不用设：设一次会让系统去加载输入光标那套库，每个输入框白花几毫秒。
+        if !text.isEmpty { editor.string = text }
         editor.delegate = self
         editor.onCompositionChange = { [weak self] in self?.contentChanged() }
         editor.onFocusChange = { [weak self] focused in
@@ -111,13 +112,14 @@ public final class UDTextAreaView: UDInputView, NSTextViewDelegate {
 
     private func layoutContent(in bounds: CGRect) {
         var bounds = bounds
-        bounds.size.height = max(bounds.height - footerHeight, 0)
+        let footer = footerHeight
+        bounds.size.height = max(bounds.height - footer, 0)
         scroll.frame = bounds.insetBy(dx: Self.inset.width, dy: Self.inset.height)
         // 标签自带 2pt 留白，往外让 2pt 才和光标对齐。
         let area = scroll.frame.insetBy(dx: Self.linePadding - 2, dy: 0)
         let height = placeholderView.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: max(area.width, 0), height: 10_000)).height ?? 0
         placeholderView.frame = CGRect(x: area.minX, y: area.minY, width: max(area.width, 0), height: min(height, area.height))
-        updateHeight()
+        updateHeight(footer: footer)
     }
 
     private func contentChanged() {
@@ -127,10 +129,11 @@ public final class UDTextAreaView: UDInputView, NSTextViewDelegate {
 
     private var footerHeight: CGFloat { footer?.fittingSize.height ?? 0 }
 
-    private func updateHeight() {
-        let extra = footerHeight
+    /// - Parameter footer: 已经量过的工具条高度；量一次要解一遍它的约束，不重复量。
+    private func updateHeight(footer: CGFloat? = nil) {
         let width = box.bounds.width - (Self.inset.width + Self.linePadding) * 2
         guard width > 0 else { return }
+        let extra = footer ?? footerHeight
         let content = UDTextMeasure.height(of: editor.string, font: font, width: width, cap: maxHeight) + Self.inset.height * 2
         let height = min(max(content, minHeight), max(maxHeight, minHeight)) + extra
         if heightConstraint?.constant != height { heightConstraint?.constant = height }

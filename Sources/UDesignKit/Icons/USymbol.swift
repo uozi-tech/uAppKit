@@ -134,6 +134,37 @@ public enum USymbolMetrics {
                       offset: CGSize(width: frame.width / 2 - ink.midX, height: frame.height / 2 - ink.midY))
     }
 
+    /// 参考字号下的符号图像，按 名字 / 字重 缓存。只按排版框摆放的图标用它就够，不必光栅化一遍去量墨迹。
+    package static func image(_ name: String, weight: Font.Weight) -> NSImage? {
+        let nsWeight = nsFontWeight(weight)
+        let key = Key(name: name, weight: nsWeight.rawValue)
+        cacheLock.lock()
+        if let hit = cache[key]?.image ?? imageCache[key] { cacheLock.unlock(); return hit }
+        cacheLock.unlock()
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: referenceSize, weight: nsWeight)) else { return nil }
+        cacheLock.lock(); imageCache[key] = image; cacheLock.unlock()
+        return image
+    }
+
+    /// 先在后台把墨迹量好：图标钮建好时调用，等它真正画出来时主线程不用再光栅化一遍。画得更早就由主线程自己量。
+    ///
+    /// 应用自己也可以在启动时调用，把第一帧要用的图标先量好。
+    public static func prepare(_ name: String, weight: Font.Weight = .regular) {
+        guard !hasMeasuredInk(name, weight: weight) else { return }
+        prepareQueue.async {
+            if !hasMeasuredInk(name, weight: weight) { _ = reference(name, weight: weight) }
+        }
+    }
+
+    private static let prepareQueue = DispatchQueue(label: "UDesignKit.USymbolMetrics", qos: .userInitiated)
+
+    /// 这个符号的墨迹是否已经量过。
+    static func hasMeasuredInk(_ name: String, weight: Font.Weight = .regular) -> Bool {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        return cache[Key(name: name, weight: nsFontWeight(weight).rawValue)] != nil
+    }
+
     /// 参考字号下的度量，按 名字 / 字重 缓存。符号不存在或全透明时返回 `nil`。
     public static func reference(_ name: String, weight: Font.Weight) -> Reference? {
         let nsWeight = nsFontWeight(weight)
@@ -142,10 +173,7 @@ public enum USymbolMetrics {
         if let hit = cache[key] { cacheLock.unlock(); return hit }
         cacheLock.unlock()
 
-        guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil),
-              let image = base.withSymbolConfiguration(.init(pointSize: referenceSize, weight: nsWeight)),
-              let (ink, area) = inkBounds(of: image)
-        else { return nil }
+        guard let image = image(name, weight: weight), let (ink, area) = inkBounds(of: image) else { return nil }
         let ref = Reference(image: image, ink: ink, inkArea: area)
         cacheLock.lock(); cache[key] = ref; cacheLock.unlock()
         return ref
@@ -157,6 +185,7 @@ public enum USymbolMetrics {
     }
 
     nonisolated(unsafe) private static var cache: [Key: Reference] = [:]
+    nonisolated(unsafe) private static var imageCache: [Key: NSImage] = [:]
     private static let cacheLock = NSLock()
 
     /// 环形符号（`arrow.clockwise` 这类）原地旋转的轴心：在 `fitted` 排版框里的相对位置（与缩放无关）。

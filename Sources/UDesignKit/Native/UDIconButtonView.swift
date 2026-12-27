@@ -34,6 +34,7 @@ public class UDIconButtonView: UDNativeButton {
         super.init()
         self.onPress = onPress
         updateAccessibilityName()
+        USymbolMetrics.prepare(systemImage, weight: symbolWeight)
         if isSpinning { spinningChanged() }
     }
 

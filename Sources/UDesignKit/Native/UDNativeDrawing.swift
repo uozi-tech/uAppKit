@@ -61,29 +61,30 @@ package enum UDNativeDrawing {
 
     /// 符号按排版框占的尺寸，与 `Image(systemName:)` 一致。
     package static func symbolSize(_ name: String, size: CGFloat, weight: Font.Weight) -> CGSize {
-        USymbolMetrics.fitted(name, size: size, weight: weight, box: nil)?.frame ?? .zero
+        guard let image = USymbolMetrics.image(name, weight: weight) else { return .zero }
+        let scale = size / USymbolMetrics.referenceSize
+        return CGSize(width: image.size.width * scale, height: image.size.height * scale)
     }
 
     /// 按排版框居中画（与文字同行的图标）。
     package static func symbol(_ name: String, size: CGFloat, weight: Font.Weight, color: NSColor, center: CGPoint) {
-        guard let fit = USymbolMetrics.fitted(name, size: size, weight: weight, box: nil) else { return }
-        draw(fit, color: color, center: center)
+        guard let image = USymbolMetrics.image(name, weight: weight) else { return }
+        draw(image, size: symbolSize(name, size: size, weight: weight), color: color, center: center)
     }
 
     /// 按墨迹居中、长边不超过 `box`（独立站着的图标，见 `USymbol`）。
     static func boxedSymbol(_ name: String, size: CGFloat, weight: Font.Weight, box: CGFloat,
                             color: NSColor, center: CGPoint) {
         guard let fit = USymbolMetrics.fitted(name, size: size, weight: weight, box: box) else { return }
-        draw(fit, color: color, center: CGPoint(x: center.x + fit.offset.width, y: center.y + fit.offset.height))
+        draw(fit.image, size: fit.frame, color: color, center: CGPoint(x: center.x + fit.offset.width, y: center.y + fit.offset.height))
     }
 
-    private static func draw(_ fit: USymbolMetrics.Fitted, color: NSColor, center: CGPoint) {
+    private static func draw(_ image: NSImage, size: CGSize, color: NSColor, center: CGPoint) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        let rect = CGRect(x: center.x - fit.frame.width / 2, y: center.y - fit.frame.height / 2,
-                          width: fit.frame.width, height: fit.frame.height)
+        let rect = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
         context.saveGState()
         context.beginTransparencyLayer(auxiliaryInfo: nil)
-        fit.image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+        image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
                        hints: [.interpolation: NSNumber(value: NSImageInterpolation.high.rawValue)])
         context.setBlendMode(.sourceIn)
         context.setFillColor(color.cgColor)
