@@ -389,7 +389,7 @@ private struct UPaneTabDragPreviewChip: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .background(UD.overlay, in: .rect(cornerRadius: 7, style: .circular))
-        .overlay { RoundedRectangle(cornerRadius: 7).stroke(UD.borderHi, lineWidth: 1) }
+        .overlay { RoundedRectangle(cornerRadius: 7, style: .circular).strokeBorder(UD.borderHi, lineWidth: 1) }
     }
 }
 /// 见 `UPaneTabChip.pressTarget`：只为接住按下，不画按下态（标签按下即激活，状态由标签自己画）。

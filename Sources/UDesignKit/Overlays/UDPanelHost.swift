@@ -7,8 +7,9 @@ import AppKit
 /// 内容四周都要自带一圈 `inset` 的透明边放落影（窗口本身不画影子，免得双重背景）。
 @MainActor
 final class UDPanelHost {
-    /// 落影四周的留白。
-    static let inset: CGFloat = 24
+    /// 落影四周的留白。落影是 `udShadow(.md)`（半径 12、下移 8）：要 2.5 倍半径再加下移量才淡完，
+    /// 留少了阴影会在窗口下沿被切成一条直边，深色下看得出来。
+    static let inset: CGFloat = 40
     /// 内容离屏幕可见区边缘至少留这么多。
     static let screenMargin: CGFloat = 8
     /// 下方空间不足这么高、而上方更宽裕时改为向上展开。

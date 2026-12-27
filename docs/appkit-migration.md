@@ -129,6 +129,12 @@ observation = UDObservation { [weak self] in
   `UDPickerView.buttonLabel` 让按钮上的字比菜单里的短。
 - **尺寸**：控件有 `intrinsicContentSize`，放进 `NSStackView` 或约束即可；整宽按钮传 `fillsWidth: true` 再约束左右两边。
 
+## 圆角浮层
+
+- 透出窗口后面的 `NSVisualEffectView`（默认的 `.behindWindow`）要用 `maskImage` 裁圆角。图层的 `cornerRadius` 裁不到它，四角会露出直角的底。
+  `.withinWindow` 的不受影响，图层圆角就够。
+- 自己在透明窗口里画落影时，四周至少留「2.5 倍半径 + 偏移」，否则阴影会在窗口边上被切成直边。`UDPanelHost.inset` 就是这么定的。
+
 ## 自适应
 
 SwiftUI 会自己处理的伸缩，AppKit 要靠约束和优先级。每迁完一个界面都检查一遍（在 Mac Studio 上跑）：

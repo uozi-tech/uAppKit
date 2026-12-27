@@ -115,8 +115,8 @@ final class UDAnchoredPanelHitTestTests: XCTestCase {
         let panel = try XCTUnwrap(window.childWindows?.first)
         let anchor = try XCTUnwrap(anchorViews(in: content, excluding: content).first)
         let anchorOnScreen = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
-        // 面板内容左沿 = panel.frame.minX + 24（shadowInset），应对齐锚点左沿。
-        XCTAssertEqual(panel.frame.minX + 24, anchorOnScreen.minX, accuracy: 2,
+        // 面板内容左沿 = panel.frame.minX + 落影留白，应对齐锚点左沿。
+        XCTAssertEqual(panel.frame.minX + UDPanelHost.inset, anchorOnScreen.minX, accuracy: 2,
                        "面板横向未对齐锚点真实坐标")
 
         state.open = false

@@ -445,7 +445,7 @@ final class UDMenuAndModelPickerOptimizationTests: XCTestCase {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
 
         XCTAssertEqual(resizes, [], "受限 UDModelPicker 呈现后不应再改尺寸（避免打开闪缩）：初始 \(initialHeight)")
-        XCTAssertLessThanOrEqual(initialHeight - 48, roomBelow, "受限 UDModelPicker 应压进可用高度内：初始 \(initialHeight)")
+        XCTAssertLessThanOrEqual(initialHeight - UDPanelHost.inset * 2, roomBelow, "受限 UDModelPicker 应压进可用高度内：初始 \(initialHeight)")
     }
 
     func testUDModelPickerSizingHugsShortListAndCapsLongList() {

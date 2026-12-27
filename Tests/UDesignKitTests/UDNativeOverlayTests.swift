@@ -67,6 +67,19 @@ final class UDNativeOverlayTests: XCTestCase {
         }
     }
 
+    /// 落影画在面板四周的留白里：留白不够，阴影会在窗口边上被切成一条直边，看着像外面套了个方框。
+    /// 离屏渲染画不出图层阴影，这里按阴影的参数算：2.5 倍半径再加偏移才淡完。
+    func testMenuShadowFadesOutBeforeThePanelEdge() throws {
+        let window = makeWindow()
+        picker(in: window).performClick(nil)
+        let surface = try XCTUnwrap(window.childWindows?.first?.contentView)
+        surface.layoutSubtreeIfNeeded()
+        let shadow = try XCTUnwrap(surface.layer?.sublayers?.first { $0.shadowOpacity > 0 })
+        let fade = shadow.shadowRadius * 2.5
+        let reach = shadow.frame.insetBy(dx: -fade, dy: -fade).offsetBy(dx: shadow.shadowOffset.width, dy: shadow.shadowOffset.height)
+        XCTAssertTrue(surface.bounds.contains(reach), "阴影 \(reach) 伸出了面板 \(surface.bounds)")
+    }
+
     func testClickTogglesAndKeyboardChooses() {
         var picks: [Int] = []
         let window = makeWindow()

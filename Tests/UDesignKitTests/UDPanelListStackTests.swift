@@ -165,8 +165,8 @@ final class UDPanelListStackTests: XCTestCase {
     func testConstrainedPanelOpensAtFinalHeight() throws {
         let r = try panelResizes(roomBelow: 260)
         XCTAssertEqual(r.resizes, [], "受限面板呈现后又改了尺寸（先高后缩 = 打开时闪一下）：初始 \(r.initial)")
-        // 面板窗口 = 内容 + 上下各 24pt 落影边距；内容应被压进锚点下方 260pt 的空间。
-        XCTAssertLessThanOrEqual(r.initial - 48, 260, "受限面板没被压进可用高度：初始 \(r.initial)")
+        // 面板窗口 = 内容 + 上下各一圈落影留白；内容应被压进锚点下方 260pt 的空间。
+        XCTAssertLessThanOrEqual(r.initial - UDPanelHost.inset * 2, 260, "受限面板没被压进可用高度：初始 \(r.initial)")
     }
 
     func testRoomyPanelOpensAtFinalHeight() throws {
@@ -177,7 +177,7 @@ final class UDPanelListStackTests: XCTestCase {
     func testConstrainedUDMenuOpensAtFinalHeight() throws {
         let r = try panelResizes(roomBelow: 260, udMenu: true)
         XCTAssertEqual(r.resizes, [], "受限 UDMenu 呈现后又改了尺寸：初始 \(r.initial)")
-        XCTAssertLessThanOrEqual(r.initial - 48, 260, "受限 UDMenu 没被压进可用高度：初始 \(r.initial)")
+        XCTAssertLessThanOrEqual(r.initial - UDPanelHost.inset * 2, 260, "受限 UDMenu 没被压进可用高度：初始 \(r.initial)")
     }
 }
 #endif
