@@ -6,7 +6,7 @@ import SwiftUI
 ///
 /// 抗压低于窗口大小，长文字不会顶住窗口；和按钮排在同一行时传 `yieldsWidth: true`，
 /// 有空位就占满、不够时先缩它，不会把按钮挤没。
-public final class UDLabel: NSTextField {
+public final class UDLabel: NSTextField, UDSelfSizing {
     public var text: String { didSet { if text != oldValue { apply() } } }
     public var style: UDTextStyle { didSet { if style != oldValue { apply() } } }
     public var color: NSColor { didSet { if color != oldValue { apply() } } }
@@ -45,11 +45,39 @@ public final class UDLabel: NSTextField {
             attributes[.paragraphStyle] = paragraph
         }
         attributedStringValue = NSAttributedString(string: text, attributes: attributes)
+        natural = nil
+        wrapped = nil
+        notifyManualParent()
+    }
+
+    // MARK: 直接摆位置时用
+
+    private var natural: NSSize?
+    private var wrapped: (width: CGFloat, height: CGFloat)?
+
+    /// `frame` 比看得见的文字左右多出来的部分。
+    private var sideInsets: CGFloat { alignmentRectInsets.left + alignmentRectInsets.right }
+
+    /// 不折行时的大小。
+    var naturalSize: NSSize {
+        if let natural { return natural }
+        let size = cell?.cellSize ?? .zero
+        let rounded = NSSize(width: ceil(size.width - sideInsets), height: ceil(size.height))
+        natural = rounded
+        return rounded
+    }
+
+    func height(for width: CGFloat) -> CGFloat {
+        guard maximumNumberOfLines != 1, width > 0, width < naturalSize.width else { return naturalSize.height }
+        if let wrapped, wrapped.width == width { return wrapped.height }
+        let height = ceil(cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width + sideInsets, height: .greatestFiniteMagnitude)).height ?? 0)
+        wrapped = (width, height)
+        return height
     }
 }
 
 /// 静态 SF 符号，按墨迹居中，尺寸同 `Image(systemName:)`。只是装饰，读屏不念。
-public final class UDSymbolView: NSView {
+public final class UDSymbolView: NSView, UDSelfSizing {
     private let name: String
     private let size: CGFloat
     private let weight: NSFont.Weight

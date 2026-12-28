@@ -8,7 +8,7 @@ import SwiftUI
 ///
 /// 代码里给 `selection` 赋值不触发 `onChange`；用户点另一段才触发，点已选中的那段不触发。
 /// 对辅助功能是一组单选按钮，组名用 `setAccessibilityLabel(_:)` 给。
-public final class UDSegmentedView<Value: Hashable>: NSView {
+public final class UDSegmentedView<Value: Hashable>: NSView, UDSelfSizing {
     public typealias Option = (value: Value, label: String)
 
     public var selection: Value { didSet { if selection != oldValue { syncSelection() } } }
@@ -25,6 +25,8 @@ public final class UDSegmentedView<Value: Hashable>: NSView {
     private let font: NSFont
     private let height: CGFloat
     private var segments: [UDSegmentButton] = []
+    /// 各段想要的宽。量文字不便宜，换选项时才重量。
+    private var idealWidths: [CGFloat] = []
     private var inset: CGFloat { height < 30 ? 2 : 3 }
 
     /// - Parameter height: 工具条里传 24，和旁边的图标钮等高。
@@ -62,8 +64,10 @@ public final class UDSegmentedView<Value: Hashable>: NSView {
             addSubview(segment)
             return segment
         }
+        idealWidths = segments.map(\.contentSize.width)
         syncSelection()
         invalidateIntrinsicContentSize()
+        notifyManualParent()
         needsLayout = true
     }
 
@@ -83,13 +87,13 @@ public final class UDSegmentedView<Value: Hashable>: NSView {
     public override var mouseDownCanMoveWindow: Bool { false }
 
     public override var intrinsicContentSize: NSSize {
-        NSSize(width: segments.reduce(inset * 2) { $0 + $1.contentSize.width }, height: height)
+        NSSize(width: idealWidths.reduce(inset * 2, +), height: height)
     }
 
     public override func layout() {
         super.layout()
         let inner = height - inset * 2
-        let widths = UDSegmentLayout.widths(ideal: segments.map(\.contentSize.width), total: bounds.width - inset * 2)
+        let widths = UDSegmentLayout.widths(ideal: idealWidths, total: bounds.width - inset * 2)
         var x = inset
         for (segment, width) in zip(segments, widths) {
             let originX = userInterfaceLayoutDirection == .rightToLeft ? bounds.width - x - width : x

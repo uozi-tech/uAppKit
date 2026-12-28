@@ -60,10 +60,132 @@ final class UDNativeSettingsTests: XCTestCase {
     func testRowsKeepPaddingAroundWrappedText() {
         let row = UDSettingsRowView("标题", hint: Self.long, trailing: UDToggleView())
         _ = host(UDDialogStack.group([row, UDDialogStack.spacer()]), width: 420)
-        let content = row.subviews[0]
-        XCTAssertGreaterThanOrEqual(content.frame.minY, UDSettingsMetrics.rowPadding - 0.5)
-        XCTAssertLessThanOrEqual(content.frame.maxY, row.bounds.height - UDSettingsMetrics.rowPadding + 0.5)
-        XCTAssertGreaterThanOrEqual(content.frame.height, 18 + 4 + 34)
+        let labels = row.subviews.compactMap { $0 as? UDLabel }
+        XCTAssertGreaterThanOrEqual(labels[0].frame.minY, UDSettingsMetrics.rowPadding - 0.5)
+        XCTAssertLessThanOrEqual(labels[1].frame.maxY, row.bounds.height - UDSettingsMetrics.rowPadding + 0.5)
+        XCTAssertGreaterThanOrEqual(labels[1].frame.height, 34, "说明没有折行")
+        XCTAssertGreaterThanOrEqual(labels[1].frame.minY - labels[0].frame.maxY, UDSettingsMetrics.textGap - 0.5)
+    }
+
+    /// 控件换了文字、藏起来，说明变长变短，行都要跟上。
+    func testRowFollowsItsControlAndText() {
+        let button = UDButtonView("好", style: .secondary)
+        let row = UDSettingsRowView("标题", hint: "短", trailing: button)
+        let window = host(UDDialogStack.group([row, UDDialogStack.spacer()]), width: 420)
+        let label = row.subviews.compactMap { $0 as? UDLabel }[1]
+        func edges() -> NSRect { label.alignmentRect(forFrame: label.frame) }
+        let textWidth = label.frame.width
+        XCTAssertEqual(edges().maxX + 16, button.frame.minX, accuracy: 1)
+        button.title = "一个长得多的按钮标题"
+        window.layoutIfNeeded()
+        XCTAssertLessThan(label.frame.width, textWidth - 40, "按钮变宽后文字没有让位")
+        XCTAssertEqual(edges().maxX + 16, button.frame.minX, accuracy: 1)
+        button.isHidden = true
+        window.layoutIfNeeded()
+        XCTAssertEqual(edges().maxX, row.bounds.width - UDSettingsMetrics.rowInset, accuracy: 1, "控件藏起来后文字没有占满")
+        let short = row.frame.height
+        row.hint = Self.long + Self.long
+        window.layoutIfNeeded()
+        XCTAssertGreaterThan(row.frame.height, short + 30)
+        row.hint = nil
+        window.layoutIfNeeded()
+        XCTAssertEqual(row.frame.height, 44, accuracy: 0.5)
+    }
+
+    /// 按文字自己的大小摆的标签不能被截成「…」，左边和用约束排时对齐。
+    func testLabelsPlacedAtNaturalSizeShowAllText() {
+        for lines in [0, 1] {
+            let label = UDLabel("nas", lines: lines), pinned = UDLabel("nas", lines: lines)
+            _ = host(UDDialogStack.group([UDDialogStack.row([pinned, UDDialogStack.spacer()]), UDDialogStack.spacer()]), width: 300)
+            label.place(NSRect(origin: .zero, size: label.naturalSize))
+            XCTAssertEqual(label.frame.minX, pinned.frame.minX, accuracy: 0.5)
+            XCTAssertEqual(label.frame.width, pinned.frame.width, accuracy: 1)
+            XCTAssertEqual(label.cell?.expansionFrame(withFrame: label.bounds, in: label), .zero, "文字被截断了")
+        }
+    }
+
+    /// 从右到左的界面左右对调，边距不变。
+    func testRowMirrorsForRightToLeft() {
+        let toggle = UDToggleView()
+        let row = UDSettingsRowView("标题", hint: Self.long, icon: "paintbrush", trailing: toggle)
+        row.userInterfaceLayoutDirection = .rightToLeft
+        _ = host(UDDialogStack.group([row, UDDialogStack.spacer()]), width: 420)
+        let label = row.subviews.compactMap { $0 as? UDLabel }[0]
+        XCTAssertEqual(toggle.frame.minX, UDSettingsMetrics.rowInset, accuracy: 0.5)
+        XCTAssertEqual(label.alignmentRect(forFrame: label.frame).minX, toggle.frame.maxX + 12, accuracy: 1)
+        XCTAssertEqual(label.alignmentRect(forFrame: label.frame).maxX, 420 - UDSettingsMetrics.rowInset - 32, accuracy: 1)
+    }
+
+    /// 能伸缩的控件占满文字剩下的宽，文字不折行。
+    func testFlexibleControlFillsTheRest() {
+        let field = UDDialogStack.spacer()
+        let row = UDSettingsRowView("标题", trailing: field)
+        _ = host(UDDialogStack.group([row, UDDialogStack.spacer()]), width: 420)
+        let label = row.subviews.compactMap { $0 as? UDLabel }[0]
+        XCTAssertGreaterThan(field.frame.width, 300)
+        XCTAssertLessThan(label.frame.height, 20)
+        XCTAssertGreaterThan(label.frame.width, 20)
+    }
+
+    /// 能伸缩的控件外面定了宽，就按那个宽靠右摆，不拉满。
+    func testFlexibleControlKeepsAGivenWidth() {
+        let slider = UDSliderView(value: 0.3, in: 0...1)
+        slider.widthAnchor.constraint(equalToConstant: 150).isActive = true
+        let box = UDDialogStack.row([slider, UDLabel("60 s", lines: 1)], spacing: 12), row = UDSettingsRowView("保活间隔", trailing: box)
+        box.setContentHuggingPriority(.init(1), for: .horizontal)
+        let window = host(UDSettingsPageView(sections: [UDSettingsGroupView(rows: [row])]), width: 700)
+        XCTAssertEqual(slider.frame.width, 150, accuracy: 0.5)
+        XCTAssertEqual(box.convert(box.bounds, to: row).maxX, row.bounds.width - UDSettingsMetrics.rowInset, accuracy: 1)
+        resize(window, 400)
+        XCTAssertEqual(slider.frame.width, 150, accuracy: 0.5)
+    }
+
+    /// 控件只是「最好这么宽」时先让它变窄，标题不折行；再窄就不让了。
+    func testControlGivesWayBeforeTheTitleWraps() {
+        let field = UDTextFieldView(placeholder: "地址")
+        let wide = field.widthAnchor.constraint(equalToConstant: 360)
+        wide.priority = .init(240)
+        NSLayoutConstraint.activate([wide, field.widthAnchor.constraint(greaterThanOrEqualToConstant: 160)])
+        let row = UDSettingsRowView("Base URL", trailing: field)
+        let window = host(UDSettingsPageView(sections: [UDSettingsGroupView(rows: [row])]), width: 480)
+        let label = row.subviews.compactMap { $0 as? UDLabel }[0]
+        XCTAssertLessThan(label.frame.height, 20, "标题折行了")
+        XCTAssertLessThan(field.frame.width, 360)
+        XCTAssertGreaterThan(field.frame.width, 280)
+        resize(window, 800)
+        XCTAssertEqual(field.frame.width, 360, accuracy: 1)
+        resize(window, 280)
+        XCTAssertGreaterThanOrEqual(field.frame.width, 159)
+    }
+
+    /// 整页直接摆位置：打开设置页的时间曾经大半花在建约束上，加回去就又慢了。
+    func testPageAddsNoConstraintsOfItsOwn() {
+        let page = UDSettingsPageView(title: "通用", subtitle: "说明", sections: [
+            UDSettingsGroupView(title: "启动", rows: [UDSettingsRowView("标题", hint: Self.long, icon: "paintbrush", trailing: UDToggleView())], footer: "脚注"),
+        ])
+        _ = host(page, width: 420)
+        func walk(_ view: NSView) -> [NSLayoutConstraint] { view.constraints + view.subviews.flatMap(walk) }
+        let own = page.subviews.flatMap(walk).filter { type(of: $0) == NSLayoutConstraint.self }
+        XCTAssertEqual(own, [])
+    }
+
+    /// 页面里放了自己用约束排的视图：按它的高度摆，它变高变矮时后面的跟着动。
+    func testPageFollowsConstraintBasedContent() {
+        let field = UDTextFieldView(label: "名称"), next = UDSettingsRowView("后面一行")
+        let box = NSView(), height = box.heightAnchor.constraint(equalToConstant: 30)
+        height.isActive = true
+        let group = UDSettingsGroupView(rows: [UDSettingsBlockView(field), box, next])
+        let window = host(UDSettingsPageView(sections: [group]), width: 600)
+        func top(_ view: NSView) -> CGFloat { view.convert(view.bounds, to: group).minY }
+        XCTAssertGreaterThan(field.frame.width, 400)
+        let before = top(next)
+        XCTAssertGreaterThanOrEqual(before, field.frame.height + 20 + 30)
+        height.constant = 80
+        window.layoutIfNeeded()
+        XCTAssertEqual(top(next), before + 50, accuracy: 1)
+        field.errorMessage = "名称不能为空"
+        window.layoutIfNeeded()
+        XCTAssertGreaterThan(top(next), before + 60)
     }
 
     func testHiddenRowsTakeNoSpaceAndEmptyGroupsHideTheCard() {

@@ -9,7 +9,7 @@ import SwiftUI
 /// UDBadgeView(count: 12, accent: true)
 /// UDBadgeView(key: "⌘K")
 /// ```
-public final class UDBadgeView: NSView {
+public final class UDBadgeView: NSView, UDSelfSizing {
     private enum Style {
         case chip(NSColor?)
         case count(accent: Bool)
@@ -20,6 +20,7 @@ public final class UDBadgeView: NSView {
         didSet {
             guard text != oldValue else { return }
             invalidateIntrinsicContentSize()
+            notifyManualParent()
             needsDisplay = true
         }
     }
@@ -105,7 +106,7 @@ public final class UDBadgeView: NSView {
 }
 
 /// 状态点；`pulses` 时外面有一圈呼吸光晕（「减弱动态效果」打开时不动）。
-public final class UDStatusDotView: NSView {
+public final class UDStatusDotView: NSView, UDSelfSizing {
     public var color: NSColor { didSet { refresh() } }
     public var pulses: Bool { didSet { if pulses != oldValue { refresh() } } }
 

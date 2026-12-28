@@ -13,28 +13,23 @@ import SwiftUI
 // 行和分组可以随时 `isHidden`，不占位；一组里的行全藏起来时卡片也不画。
 
 /// 设置页：内容列最宽 640、靠左，窄了跟着缩，高了自己滚。
-public final class UDSettingsPageView: NSView {
+public final class UDSettingsPageView: NSView, UDManualSizing {
     private let scroll = NSScrollView()
+    private let document = UDFlippedView()
+    private let column: UDStackColumn
     private let background: Color
 
     /// - Parameter background: 页面底色，分组卡片跟着用同一个底。
     public init(title: String? = nil, subtitle: String? = nil, sections: [NSView], background: Color = UD.bg) {
         self.background = background
-        super.init(frame: .zero)
-        wantsLayer = true
-
         var views = sections
         if let title {
-            let header = UDDialogStack.group([UDLabel(title, style: .page)] + (subtitle.map { [UDLabel($0, style: .note, color: UDNSColor.text3)] } ?? []),
-                                             spacing: 4)
-            views.insert(header, at: 0)
+            views.insert(UDStackColumn([UDLabel(title, style: .page)] + (subtitle.map { [UDLabel($0, style: .note, color: UDNSColor.text3)] } ?? []), spacing: 4), at: 0)
         }
-        let column = UDDialogStack.group(views, spacing: UDSettingsMetrics.groupSpacing)
-        if title != nil { column.setCustomSpacing(UDSettingsMetrics.groupSpacing - 4, after: views[0]) }
-
-        let document = UDFlippedView()
-        for view in [scroll, document, column] { view.translatesAutoresizingMaskIntoConstraints = false }
-        document.addSubview(column)
+        column = UDStackColumn(views, spacing: UDSettingsMetrics.groupSpacing)
+        if title != nil { column.setSpacing(UDSettingsMetrics.groupSpacing - 4, after: views[0]) }
+        super.init(frame: .zero)
+        wantsLayer = true
         scroll.contentView = UDFlippedClipView()
         scroll.documentView = document
         scroll.drawsBackground = false
@@ -43,41 +38,46 @@ public final class UDSettingsPageView: NSView {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
+        document.owner = self
+        document.addSubview(column)
         addSubview(scroll)
-
-        let fills = column.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -32)
-        fills.priority = .init(480)
-        NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-            document.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
-            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            column.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 32),
-            column.topAnchor.constraint(equalTo: document.topAnchor, constant: 24),
-            column.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -32),
-            column.widthAnchor.constraint(lessThanOrEqualToConstant: UDSettingsMetrics.contentMaxWidth),
-            column.trailingAnchor.constraint(lessThanOrEqualTo: document.trailingAnchor, constant: -32), fills,
-        ])
         for case let group as UDSettingsGroupView in sections { group.surface = background }
     }
 
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("DesignKit 控件不从 nib 加载") }
 
+    func height(for width: CGFloat) -> CGFloat { column.height(for: columnWidth(width)) + Self.top + Self.bottom }
+    func contentSizeChanged() { needsLayout = true }
+
+    private static let side: CGFloat = 32, top: CGFloat = 24, bottom: CGFloat = 32
+    private func columnWidth(_ width: CGFloat) -> CGFloat { max(0, min(UDSettingsMetrics.contentMaxWidth, width - Self.side * 2)) }
+
+    public override func layout() {
+        super.layout()
+        guard !bounds.isEmpty else { return }
+        scroll.place(bounds)
+        let width = scroll.contentView.bounds.width, columnWidth = columnWidth(width), height = height(for: width)
+        document.place(NSRect(x: 0, y: 0, width: width, height: height))
+        column.place(NSRect(x: isRightToLeft ? width - Self.side - columnWidth : Self.side, y: Self.top,
+                            width: columnWidth, height: height - Self.top - Self.bottom))
+    }
+
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
     }
 
-    public override func draw(_ dirtyRect: NSRect) {
-        NSColor(background).setFill()
-        bounds.fill()
+    // 只设图层底色：整页大小的位图，拉伸窗口时每一帧都要重画、重传一遍。
+    public override var wantsUpdateLayer: Bool { true }
+
+    public override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = NSColor(background).cgColor }
     }
 }
 
 /// 分组卡片：标题在上、1pt 描边的圆角卡片、脚注在下。
-public final class UDSettingsGroupView: NSView {
+public final class UDSettingsGroupView: UDStackColumn {
     public var title: String? { didSet { set(titleLabel, title) } }
     public var footer: String? { didSet { set(footerLabel, footer) } }
     /// 卡片底色，跟页面同底。
@@ -88,37 +88,22 @@ public final class UDSettingsGroupView: NSView {
 
     private let titleLabel = UDLabel(style: .emphasis)
     private let footerLabel = UDLabel(style: .note, color: UDNSColor.text3)
-    private let card = UDSettingsCard()
-    private let rowStack: NSStackView
-    private var observers: [NSKeyValueObservation] = []
+    private let card: UDSettingsCard
 
     public init(title: String? = nil, rows: [NSView], footer: String? = nil) {
         self.title = title
         self.footer = footer
-        rowStack = UDDialogStack.group(rows, spacing: 0)
-        super.init(frame: .zero)
-        rowStack.edgeInsets = NSEdgeInsets(top: UDSettingsMetrics.cardPadding, left: 0, bottom: UDSettingsMetrics.cardPadding, right: 0)
-        card.embed(rowStack)
-        let stack = UDDialogStack.group([titleLabel, card, footerLabel], spacing: 8)
-        embed(stack)
+        card = UDSettingsCard(rows, padding: UDSettingsMetrics.cardPadding)
+        super.init([titleLabel, card, footerLabel], spacing: 8)
         set(titleLabel, title)
         set(footerLabel, footer)
-        rows.forEach(watch)
         syncCard()
+        card.onVisibilityChange = { [weak self] in self?.syncCard() }
     }
-
-    @available(*, unavailable)
-    public required init?(coder: NSCoder) { fatalError("DesignKit 控件不从 nib 加载") }
 
     /// 换掉全部行（设备列表这类会增减的内容）。
     public func setRows(_ rows: [NSView]) {
-        observers = []
-        rowStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for row in rows {
-            rowStack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: rowStack.widthAnchor).isActive = true
-            watch(row)
-        }
+        card.setViews(rows)
         syncCard()
     }
 
@@ -127,52 +112,194 @@ public final class UDSettingsGroupView: NSView {
         label.isHidden = text == nil
     }
 
-    private func watch(_ row: NSView) {
-        observers.append(row.observe(\.isHidden) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.syncCard() }
-        })
-    }
-
-    private func syncCard() { card.isHidden = rowStack.arrangedSubviews.allSatisfy(\.isHidden) }
+    private func syncCard() { card.isHidden = card.views.allSatisfy(\.isHidden) }
 }
 
-private final class UDSettingsCard: NSView {
+private final class UDSettingsCard: UDStackColumn {
     var surface: Color = UD.bg { didSet { needsDisplay = true } }
 
-    init() {
-        super.init(frame: .zero)
+    override init(_ views: [NSView] = [], spacing: CGFloat = 0, padding: CGFloat = 0) {
+        super.init(views, spacing: spacing, padding: padding)
         wantsLayer = true
     }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        let radius = UDSettingsMetrics.cardRadius
-        UDNativeDrawing.fill(UDNativeDrawing.roundedPath(bounds, radius: radius), NSColor(surface))
-        UDNativeDrawing.stroke(UDNativeDrawing.roundedPath(bounds.insetBy(dx: 0.5, dy: 0.5), radius: radius - 0.5),
-                               NSColor(UDSettingsLine.card), width: 1)
+    // 边框和底色都交给图层，不留整张卡片的位图（拉伸时同样每帧重画）。
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor(surface).cgColor
+            layer?.borderColor = NSColor(UDSettingsLine.card).cgColor
+        }
+        layer?.borderWidth = 1
+        layer?.cornerRadius = UDSettingsMetrics.cardRadius
+        layer?.cornerCurve = .continuous
+    }
+}
+
+/// 设置行的底子：左边图形、中间一到两段文字、右侧控件垂直居中。文字先让出宽度，放不下就折行；控件保持完整。
+public class UDSettingsTextRowView: UDManualView {
+    struct Mark {
+        let view: NSView
+        /// 占的宽，图形在里面居中。
+        let width: CGFloat
+        /// 贴着第一行文字的上沿，而不是整行居中。
+        var isTopAligned = false
+    }
+
+    private let mark: Mark?
+    private let lines: [UDLabel]
+    private var trailing: [NSView] = []
+    /// 控件自己（`trailing` 里装的可能是隔着的那一层）。
+    private let controls: [NSView]
+    private let spacing: CGFloat
+    private let indent: CGFloat
+    private let minHeight: CGFloat
+    private var observers: [NSKeyValueObservation] = []
+
+    init(mark: Mark?, lines: [UDLabel], trailing controls: [NSView], spacing: CGFloat, indent: CGFloat = 0, minHeight: CGFloat = 44) {
+        self.mark = mark
+        self.lines = lines
+        self.controls = controls
+        self.spacing = spacing
+        self.indent = indent
+        self.minHeight = minHeight
+        super.init()
+        if let mark { addSubview(mark.view) }
+        lines.filter { !$0.isHidden }.forEach(addSubview)
+        for control in controls {
+            // 外面给它定过尺寸的、自己用约束排的，隔一层放。
+            let item = control is UDSelfSizing && control.constraints.isEmpty ? control : UDFittingSlot(control, width: Self.isFlexible(control) ? .stretches : .natural)
+            item.translatesAutoresizingMaskIntoConstraints = true
+            trailing.append(item)
+            addSubview(item)
+            observers.append(control.observe(\.isHidden, options: [.old, .new]) { [weak self] _, change in
+                guard change.oldValue != change.newValue else { return }
+                MainActor.assumeIsolated { self?.contentSizeChanged() }
+            })
+        }
+    }
+
+    /// 右侧能伸缩的（输入框）占满文字剩下的宽。
+    private static func isFlexible(_ view: NSView) -> Bool {
+        view.contentHuggingPriority(for: .horizontal).rawValue < NSLayoutConstraint.Priority.defaultLow.rawValue
+    }
+
+    private var textInset: CGFloat { UDSettingsMetrics.rowInset + indent + (mark.map { $0.width + spacing } ?? 0) }
+    private var textWidth: CGFloat { lines.filter { !$0.isHidden }.map(\.naturalSize.width).max() ?? 0 }
+
+    override func contentSizeChanged() {
+        for line in lines where !line.isHidden && line.superview !== self { addSubview(line) }
+        super.contentSizeChanged()
+    }
+
+    private struct Plan {
+        var textWidth: CGFloat = 0
+        var textHeights: [CGFloat] = []
+        var controls: [(view: NSView, size: NSSize)] = []
+        var height: CGFloat = 0
+
+        var textHeight: CGFloat {
+            let shown = textHeights.filter { $0 > 0 }
+            return shown.reduce(0, +) + UDSettingsMetrics.textGap * CGFloat(max(0, shown.count - 1))
+        }
+    }
+
+    private func plan(_ width: CGFloat) -> Plan {
+        var plan = Plan()
+        let room = max(0, width - textInset - UDSettingsMetrics.rowInset)
+        let shown = zip(controls, trailing).filter { !$0.0.isHidden }
+        let gaps = spacing * CGFloat(shown.count)
+        plan.controls = shown.map { control, item in
+            let size = (item as? UDFittingSlot)?.fittingContentSize ?? item.intrinsicContentSize
+            return (item, size)
+        }
+        var used = plan.controls.map(\.size.width).reduce(0, +)
+        let isFinite = width < .greatestFiniteMagnitude
+        if isFinite, let index = shown.firstIndex(where: { Self.isFlexible($0.0) }) {
+            let rest = room - gaps - (used - plan.controls[index].size.width) - textWidth
+            let wide = max(plan.controls[index].size.width, min(rest, (plan.controls[index].view as? UDFittingSlot)?.maximumContentWidth ?? rest))
+            used += wide - plan.controls[index].size.width
+            plan.controls[index].size.width = wide
+        }
+        // 标题要折行了，先看控件肯不肯变窄。
+        if isFinite, textWidth > room - gaps - used {
+            for index in plan.controls.indices {
+                guard let slot = plan.controls[index].view as? UDFittingSlot else { continue }
+                let width = plan.controls[index].size.width, narrow = max(min(slot.minimumContentWidth, width), width - (textWidth - (room - gaps - used)))
+                guard narrow < width else { continue }
+                used -= width - narrow
+                plan.controls[index].size.width = narrow
+            }
+        }
+        // 控件自己都放不下时，从最宽的压起，它自己截断文字。
+        let limit = max(0, room - spacing * CGFloat(max(0, shown.count - 1)))
+        if isFinite, used > limit, let index = plan.controls.indices.max(by: { plan.controls[$0].size.width < plan.controls[$1].size.width }) {
+            let narrow = max(0, plan.controls[index].size.width - (used - limit))
+            used += narrow - plan.controls[index].size.width
+            plan.controls[index].size.width = narrow
+        }
+        plan.textWidth = max(0, room - gaps - used)
+        plan.textHeights = lines.map { $0.isHidden ? 0 : $0.height(for: plan.textWidth) }
+        plan.height = ceil(max(minHeight, max(plan.textHeight, plan.controls.map(\.size.height).max() ?? 0) + UDSettingsMetrics.rowPadding * 2))
+        return plan
+    }
+
+    override func height(for width: CGFloat) -> CGFloat { plan(width).height }
+
+    public override func layout() {
+        super.layout()
+        guard bounds.width > 0 else { return }
+        let plan = plan(bounds.width), scale = window?.backingScaleFactor ?? 2
+        func put(_ view: NSView, _ x: CGFloat, _ y: CGFloat, _ size: NSSize) {
+            view.place(NSRect(x: ((isRightToLeft ? bounds.width - x - size.width : x) * scale).rounded() / scale, y: (y * scale).rounded() / scale,
+                              width: size.width, height: size.height))
+        }
+        let top = (bounds.height - plan.textHeight) / 2
+        var y = top
+        for (label, height) in zip(lines, plan.textHeights) where height > 0 {
+            put(label, textInset, y, NSSize(width: plan.textWidth, height: height))
+            y += height + UDSettingsMetrics.textGap
+        }
+        var end = bounds.width - UDSettingsMetrics.rowInset
+        for (view, size) in plan.controls.reversed() {
+            // 高度差是奇数时往上取，和用约束排时一致。
+            put(view, end - size.width, (bounds.height - size.height) / 2 - 0.01, size)
+            end -= size.width + spacing
+        }
+        if let mark {
+            let size = mark.view.intrinsicContentSize
+            put(mark.view, textInset - spacing - mark.width + (mark.width - size.width) / 2,
+                mark.isTopAligned ? top : (bounds.height - size.height) / 2 - 0.01, size)
+        }
     }
 }
 
 /// 卡片行：左侧标题（可带说明、图标），右侧控件垂直居中。说明太长时折行，控件保持完整。
 /// 右侧控件没有自己的读屏名字时借行标题，左侧标题随即不再单独朗读，免得同一个名字读两遍。
-public final class UDSettingsRowView: NSView {
-    public var label: String { didSet { titleLabel.text = label } }
+public final class UDSettingsRowView: UDSettingsTextRowView {
+    public var label: String {
+        didSet {
+            titleLabel.text = label
+        }
+    }
     public var hint: String? {
         didSet {
             hintLabel.text = hint ?? ""
             hintLabel.isHidden = hint == nil
+            contentSizeChanged()
         }
     }
 
     private let titleLabel: UDLabel
     private let hintLabel: UDLabel
+    /// 子项缩进处的「↳」。
+    private let nestedMark: UDSymbolView?
 
     public init(_ label: String, hint: String? = nil, icon: String? = nil, hintStyle: UDSettingsHintStyle = .text, isNested: Bool = false,
                 trailing: NSView? = nil) {
@@ -180,21 +307,12 @@ public final class UDSettingsRowView: NSView {
         self.hint = hint
         titleLabel = UDLabel(label, yieldsWidth: true)
         hintLabel = UDLabel(hint ?? "", style: hintStyle == .text ? .note : .code, color: UDNSColor.text3, yieldsWidth: true)
-        super.init(frame: .zero)
         hintLabel.isHidden = hint == nil
         hintLabel.isSelectable = hintStyle == .monospaced
-        let text = UDDialogStack.group([titleLabel, hintLabel], spacing: UDSettingsMetrics.textGap)
-        text.setContentHuggingPriority(.init(1), for: .horizontal)
-        var views: [NSView] = [text]
-        if let icon {
-            let symbol = UDSymbolView(icon, size: 14, color: UDNSColor.text2)
-            let slot = UDDialogStack.centered(symbol, width: 20)
-            views.insert(slot, at: 0)
-        }
-        if let trailing { views.append(trailing) }
-        let row = UDDialogStack.row(views, spacing: icon == nil ? 16 : 12)
-        if isNested { addNestedMark() }
-        embedRow(row, leading: isNested ? UDSettingsMetrics.nestedIndent : 0)
+        nestedMark = isNested ? UDSymbolView("arrow.turn.down.right", size: 10, weight: .medium, color: UDNSColor.text4) : nil
+        super.init(mark: icon.map { Mark(view: UDSymbolView($0, size: 14, color: UDNSColor.text2), width: 20) }, lines: [titleLabel, hintLabel],
+                   trailing: trailing.map { [$0] } ?? [], spacing: icon == nil ? 16 : 12, indent: isNested ? UDSettingsMetrics.nestedIndent : 0)
+        if let nestedMark { addSubview(nestedMark) }
         if let trailing, trailing is NSControl || trailing.isAccessibilityElement(),
            ["", label].contains(trailing.accessibilityLabel() ?? "") {
             trailing.setAccessibilityLabel(label)
@@ -205,18 +323,14 @@ public final class UDSettingsRowView: NSView {
 
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("DesignKit 控件不从 nib 加载") }
-}
 
-extension UDSettingsRowView {
-    /// 子项缩进处的「↳」。
-    private func addNestedMark() {
-        let mark = UDSymbolView("arrow.turn.down.right", size: 10, weight: .medium, color: UDNSColor.text4)
-        mark.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(mark)
-        NSLayoutConstraint.activate([
-            mark.centerXAnchor.constraint(equalTo: leadingAnchor, constant: UDSettingsMetrics.rowInset + UDSettingsMetrics.nestedIndent / 2),
-            mark.centerYAnchor.constraint(equalTo: topAnchor, constant: 20),
-        ])
+    public override func layout() {
+        super.layout()
+        guard let nestedMark else { return }
+        let size = nestedMark.intrinsicContentSize, scale = window?.backingScaleFactor ?? 2, x = UDSettingsMetrics.rowInset + UDSettingsMetrics.nestedIndent / 2
+        let center = isRightToLeft ? bounds.width - x : x
+        nestedMark.place(NSRect(x: ((center - size.width / 2) * scale).rounded() / scale, y: ((20 - size.height / 2) * scale).rounded() / scale,
+                                width: size.width, height: size.height))
     }
 }
 
@@ -232,7 +346,7 @@ public final class UDSettingsBlockView: NSView {
 }
 
 /// 列表行：圆角方块图标、主副文案、右侧状态与动作。用于「一项一个对象」的列表。
-public final class UDSettingsListRowView: NSView {
+public final class UDSettingsListRowView: UDSettingsTextRowView {
     public enum Icon {
         case symbol(String)
         case monogram(String)
@@ -241,7 +355,6 @@ public final class UDSettingsListRowView: NSView {
     /// - Parameter subtitleStyle: `.monospaced` 时单行、从中间截断、可选中（路径、地址）。
     public init(icon: Icon, tint: NSColor, title: String, subtitle: String? = nil, subtitleStyle: UDSettingsHintStyle = .text,
                 trailing: [NSView] = []) {
-        super.init(frame: .zero)
         var lines = [UDLabel(title, lines: 1, yieldsWidth: true)]
         if let subtitle {
             let label = subtitleStyle == .text
@@ -250,10 +363,8 @@ public final class UDSettingsListRowView: NSView {
             label.isSelectable = subtitleStyle == .monospaced
             lines.append(label)
         }
-        let text = UDDialogStack.group(lines, spacing: UDSettingsMetrics.textGap)
-        text.setContentHuggingPriority(.init(1), for: .horizontal)
-        let row = UDDialogStack.row([UDSettingsIconTile(icon: icon, tint: tint), text] + trailing, spacing: 12)
-        embedRow(row, minHeight: 50)
+        super.init(mark: Mark(view: UDSettingsIconTile(icon: icon, tint: tint), width: UDSettingsMetrics.listIcon), lines: lines,
+                   trailing: trailing, spacing: 12, minHeight: 50)
     }
 
     @available(*, unavailable)
@@ -261,6 +372,11 @@ public final class UDSettingsListRowView: NSView {
 }
 
 private final class UDSettingsIconTile: NSView {
+    private static let monogramFont: NSFont = {
+        let base = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 12) } ?? base
+    }()
+
     private let icon: UDSettingsListRowView.Icon
     private let tint: NSColor
 
@@ -269,8 +385,6 @@ private final class UDSettingsIconTile: NSView {
         self.tint = tint
         super.init(frame: .zero)
         wantsLayer = true
-        let side = UDSettingsMetrics.listIcon
-        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: side), heightAnchor.constraint(equalToConstant: side)])
         UDAccentRefresh.shared.add(self)
     }
 
@@ -278,6 +392,7 @@ private final class UDSettingsIconTile: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize { NSSize(width: UDSettingsMetrics.listIcon, height: UDSettingsMetrics.listIcon) }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -291,9 +406,7 @@ private final class UDSettingsIconTile: NSView {
         case .symbol(let name):
             UDNativeDrawing.symbol(name, size: 13, weight: .medium, color: tint, center: center)
         case .monogram(let text):
-            let base = NSFont.systemFont(ofSize: 12, weight: .semibold)
-            let font = base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 12) } ?? base
-            UDPanelNativeStyle.drawSingleLine(text, font: font, color: tint, x: 0, width: bounds.width, centerY: center.y, alignment: .center)
+            UDPanelNativeStyle.drawSingleLine(text, font: Self.monogramFont, color: tint, x: 0, width: bounds.width, centerY: center.y, alignment: .center)
         }
     }
 }
@@ -333,15 +446,13 @@ public final class UDSettingsStatusView: NSView {
 }
 
 /// 卡片里的一行提示（错误、待批准……）：带色调的符号 + 可选中的文字。
-public final class UDSettingsNoteView: NSView {
+public final class UDSettingsNoteView: UDSettingsTextRowView {
     public init(tone: UDSettingsTone, text: String) {
-        super.init(frame: .zero)
         let quiet = tone == .muted || tone == .neutral
         let label = UDLabel(text, style: .note, color: quiet ? UDNSColor.text3 : NSColor(tone.color), yieldsWidth: true)
         label.isSelectable = true
-        let row = UDDialogStack.row([UDSymbolView(Self.symbol(tone), size: 12, weight: .medium, color: NSColor(tone.color)), label], spacing: 8)
-        row.alignment = .top
-        embedRow(row, minHeight: 0)
+        let symbol = UDSymbolView(Self.symbol(tone), size: 12, weight: .medium, color: NSColor(tone.color))
+        super.init(mark: Mark(view: symbol, width: symbol.intrinsicContentSize.width, isTopAligned: true), lines: [label], trailing: [], spacing: 8, minHeight: 0)
     }
 
     @available(*, unavailable)
@@ -389,8 +500,12 @@ public final class UDMoreButtonView: UDNativeButton {
 
 // MARK: - 内部小工具
 
-final class UDFlippedView: NSView {
+/// 滚动区里的文档视图。
+final class UDFlippedView: NSView, UDManualSizing {
+    weak var owner: UDManualSizing?
     override var isFlipped: Bool { true }
+    func height(for width: CGFloat) -> CGFloat { frame.height }
+    func contentSizeChanged() { owner?.contentSizeChanged() }
 }
 
 final class UDFlippedClipView: NSClipView {
@@ -424,21 +539,6 @@ private extension NSView {
             content.centerYAnchor.constraint(equalTo: centerYAnchor),
             heightAnchor.constraint(greaterThanOrEqualToConstant: minHeight), hugs,
         ])
-    }
-}
-
-extension UDDialogStack {
-    /// 固定宽的槽里居中放一个小图形，一列图标因此对得齐。
-    static func centered(_ view: NSView, width: CGFloat) -> NSView {
-        let slot = NSView()
-        view.translatesAutoresizingMaskIntoConstraints = false
-        slot.addSubview(view)
-        NSLayoutConstraint.activate([
-            slot.widthAnchor.constraint(equalToConstant: width),
-            view.centerXAnchor.constraint(equalTo: slot.centerXAnchor), view.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
-            slot.heightAnchor.constraint(greaterThanOrEqualTo: view.heightAnchor),
-        ])
-        return slot
     }
 }
 #endif

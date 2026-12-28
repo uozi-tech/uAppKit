@@ -164,6 +164,21 @@ SwiftUI 会自己处理的伸缩，AppKit 要靠约束和优先级。每迁完�
 - **SwiftUI 会拿几种宽度来试**，最后一次不一定是采用的那个，量完要把约束恢复成当前宽度。
 - **Tab 顺序**要自己排：`UDKeyLoop.connect([name, description, saveButton])`。
 
+## 设置页不用约束
+
+`UDSettingsPageView` 以下（分组、行、`UDStackColumn`）都是给定宽度后从上往下一遍算完、直接摆 `frame`（`UDManualLayout.swift`）。
+用约束时一行要三十来条，打开设置页的时间大半花在上面；只改一半更慢，每定一次行高整页都要重排。
+
+- 行尾的控件照旧传进去就行。按钮、分段、开关、数字框自己报大小；其他视图、以及外面给它加过宽高约束的，会隔一层放，约束照常有效。
+- 控件换了文字、选项或藏起来，行会跟着重排。自己写的视图用约束撑大小时也跟得上，不用通知。
+- 往行、分组里另外 `addSubview` 再加约束是不行的：里面的位置由容器算。要自由排版用 `UDSettingsBlockView`。
+- 铺满整块的底色和边框用 `updateLayer`，不用 `draw(_:)`：拉伸窗口时每一帧都会重画整块位图。
+- 窗口里每多一个视图，系统就多建四条约束，没字的标签别放进去。
+- 直接摆文字标签要用 `frame(forAlignmentRect:)`：标签的 `frame` 左右各宽 2pt，按 `intrinsicContentSize` 摆会被截成「…」。
+
+**字体要重用**：绘制里用 `UDNSFont.font` / `mono` / `digits`，不要每次新建 `NSFont`。macOS 27 上反复新建偶尔会拿到坏的，
+画字时抛「attempt to insert nil object」，那一块就空着。
+
 ## 截图对照
 
 `cacheDisplay` 截的图不能当真：SwiftUI 的文字按屏幕倍率栅格化，1 倍屏上导成 2 倍图会糊；`NSTextField` 的半透明文字会被

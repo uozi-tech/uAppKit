@@ -55,7 +55,11 @@ public struct UDTextStyle: Sendable, Equatable {
     }
 
     var nativeFont: UDNativeFont {
-        isMonospaced ? .monospacedSystemFont(ofSize: size, weight: weight.native) : .systemFont(ofSize: size, weight: weight.native)
+        #if canImport(AppKit)
+        return isMonospaced ? UDNSFont.mono(size, weight: weight.native) : UDNSFont.font(size, weight: weight.native)
+        #else
+        return isMonospaced ? .monospacedSystemFont(ofSize: size, weight: weight.native) : .systemFont(ofSize: size, weight: weight.native)
+        #endif
     }
 }
 

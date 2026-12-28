@@ -125,19 +125,32 @@ public class UDInputView: NSView {
     public var onCancel: (() -> Void)?
 
     let box = UDInputBox()
-    private let boxRow = NSStackView()
+    private lazy var boxRow = NSStackView()
     private let labelView = UDInputView.makeCaption(size: 11, color: UD.text3)
     private let errorView = UDInputView.makeCaption(size: 10.5, color: UD.danger)
     private var wantsFocus = false
     /// 见 `UDKeyLoop`；没排过时 Tab 走系统默认。
     var keyLoop: UDKeyLoop.Loop?
 
-    init(label: String?, errorMessage: String?, showsFocusRing: Bool) {
+    /// - Parameter arranges: 传 false 时不排标签和错误文案，输入框由子类自己摆。
+    init(label: String?, errorMessage: String?, showsFocusRing: Bool, arranges: Bool = true) {
         self.label = label
         self.errorMessage = errorMessage
         super.init(frame: .zero)
         // 名字挂在输入控件上，标签这行字不再单独读一遍。
         labelView.setAccessibilityElement(false)
+        if arranges { arrange() } else { addSubview(box) }
+        box.showsFocusRing = showsFocusRing
+        box.hasError = errorMessage != nil
+        box.onClick = { [weak self] in self?.focus() }
+        updateCaption(labelView, label)
+        updateCaption(errorView, errorMessage)
+    }
+
+    @available(*, unavailable)
+    public required init?(coder: NSCoder) { fatalError("DesignKit 控件不从 nib 加载") }
+
+    private func arrange() {
         boxRow.setViews([box], in: .leading)
         boxRow.distribution = .fill
         boxRow.alignment = .centerY
@@ -155,15 +168,7 @@ public class UDInputView: NSView {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             boxRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
-        box.showsFocusRing = showsFocusRing
-        box.hasError = errorMessage != nil
-        box.onClick = { [weak self] in self?.focus() }
-        updateCaption(labelView, label)
-        updateCaption(errorView, errorMessage)
     }
-
-    @available(*, unavailable)
-    public required init?(coder: NSCoder) { fatalError("DesignKit 控件不从 nib 加载") }
 
     /// 排在输入框右边的按钮（「选择…」）：和框对齐，不受上面的标签、下面的错误文案影响。高度用 34 才和框等高。
     public var trailingButton: UDButtonView? {

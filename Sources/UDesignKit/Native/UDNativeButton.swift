@@ -6,7 +6,7 @@ import AppKit
 /// 底子是 `NSButton`，所以快捷键（`keyEquivalent`）、空格触发、全键盘操控、VoiceOver 按下、
 /// target / action 都是系统行为；子类只给尺寸、画法和焦点环形状。
 /// 设了自己的 `target` / `action` 就不再走 `onPress` / `onChange`。
-public class UDNativeButton: NSButton {
+public class UDNativeButton: NSButton, UDSelfSizing {
     /// 按下（鼠标、快捷键、空格、VoiceOver 都算）。
     public var onPress: (() -> Void)?
 
@@ -57,6 +57,7 @@ public class UDNativeButton: NSButton {
     /// 影响尺寸的属性变了。
     final func contentChanged() {
         invalidateIntrinsicContentSize()
+        notifyManualParent()
         refresh()
     }
 

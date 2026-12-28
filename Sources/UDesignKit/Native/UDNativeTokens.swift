@@ -47,11 +47,40 @@ public enum UDNSColor {
 /// `UD` 字阶的 `NSFont` 版。
 public enum UDNSFont {
     public static func font(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-        .systemFont(ofSize: size, weight: weight)
+        cached(.system, size, weight)
     }
 
     public static func mono(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-        .monospacedSystemFont(ofSize: size, weight: weight)
+        cached(.mono, size, weight)
+    }
+
+    /// 数字等宽，跳数时不左右晃。
+    public static func digits(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+        cached(.digits, size, weight)
+    }
+
+    private enum Kind { case system, mono, digits }
+    private struct Key: Hashable {
+        let kind: Kind
+        let size, weight: CGFloat
+    }
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var fonts: [Key: NSFont] = [:]
+
+    /// 同一种字体一直用同一个对象。每次绘制都新要一个的话，macOS 27 偶尔会给出坏的，
+    /// 画字时抛「attempt to insert nil object」，那一块就画不出来。
+    private static func cached(_ kind: Kind, _ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
+        let key = Key(kind: kind, size: size, weight: weight.rawValue)
+        lock.lock()
+        defer { lock.unlock() }
+        if let font = fonts[key] { return font }
+        let font: NSFont = switch kind {
+        case .system: .systemFont(ofSize: size, weight: weight)
+        case .mono: .monospacedSystemFont(ofSize: size, weight: weight)
+        case .digits: .monospacedDigitSystemFont(ofSize: size, weight: weight)
+        }
+        fonts[key] = font
+        return font
     }
 
     public static var title: NSFont { font(28, weight: .semibold) }

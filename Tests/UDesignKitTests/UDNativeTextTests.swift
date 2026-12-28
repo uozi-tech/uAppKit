@@ -288,5 +288,13 @@ final class UDNativeTextTests: XCTestCase {
         XCTAssertEqual("短".udSingleLineHead, "短")
         XCTAssertLessThanOrEqual(String(repeating: "x", count: 5_000).udSingleLineHead.count, 1_000)
     }
+
+    /// 同一种字体要拿到同一个对象：每次绘制都新要一个，系统偶尔给出坏的，那一块画不出来。
+    func testFontsAreReused() {
+        XCTAssertTrue(UDNSFont.mono(13, weight: .semibold) === UDNSFont.mono(13, weight: .semibold))
+        XCTAssertTrue(UDTextStyle.body.nsFont === UDTextStyle.body.nsFont)
+        XCTAssertFalse(UDNSFont.font(13) === UDNSFont.font(14))
+        XCTAssertEqual(UDNSFont.digits(11).pointSize, 11)
+    }
 }
 #endif
