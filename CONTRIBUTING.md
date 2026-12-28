@@ -10,8 +10,8 @@
 2. 读完 [CLA.md](CLA.md)，在 PR 下**单独发一条评论**，内容只写评论里给出的那句签署语句。
 3. 检查会自动重跑；commit status `cla` 变绿即可。之后评论 `recheck` 可手动重跑。
 
-为什么需要 CLA：本项目以 AGPL-3.0 开源，同时由 uozi 在 App Store 等渠道分发，这些渠道的条款与
-AGPL 不完全兼容。CLA 让 uozi 能以 AGPL 之外的条款分发包含你贡献的版本；你保留自己贡献的版权。
+为什么需要 CLA：本项目以 MIT 开源，同时编进 uozi 的其他项目，它们用的许可证不同（例如 uTerm 是 AGPL-3.0），
+也在 App Store 等渠道分发。CLA 让 uozi 能以 MIT 之外的条款分发包含你贡献的版本；你保留自己贡献的版权。
 
 注意：
 

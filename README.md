@@ -144,7 +144,9 @@ package 'X' is required using a stable-version but
 
 ## 许可证
 
-[AGPL-3.0](LICENSE)。编进本包的第三方源码各自保留原许可证（swift-nio-ssh：Apache-2.0；
+[MIT](LICENSE)。v2.5.3 及更早的版本按 AGPL-3.0 发布，那些版本的许可证不变。
+
+编进本包的第三方源码不在 MIT 之内，各自保留原许可证（swift-nio-ssh 及我们给它打的补丁：Apache-2.0；lwIP：BSD；
 bcrypt_pbkdf：OpenBSD 的 ISC / BSD 许可，经 Citadel 取得的那部分改动为 MIT；Lucide / Feather 图标：ISC / MIT），
 见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
 与 [`ThirdParty/`](ThirdParty/)。
