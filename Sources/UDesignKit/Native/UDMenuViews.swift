@@ -181,7 +181,7 @@ final class UDPanelSurface: NSView {
         shadowLayer.frame = content.frame
         shadowLayer.shadowPath = UDNativeDrawing.roundedPath(shadowLayer.bounds, radius: cornerRadius)
         shadowLayer.shadowRadius = 12
-        shadowLayer.shadowOffset = CGSize(width: 0, height: -8)
+        shadowLayer.shadowOffset = .zero
         shadowLayer.shadowOpacity = Float(UD.panelShadowOpacity)
         CATransaction.commit()
     }

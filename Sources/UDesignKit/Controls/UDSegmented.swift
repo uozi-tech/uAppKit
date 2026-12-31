@@ -89,7 +89,7 @@ private struct SegmentLabel: View {
                     // 选中段 = 中性浮起底 + 一点接触阴影（不带色相、无内高光）。
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(UDSegmentedPalette.selected)
-                        .shadow(color: .black.opacity(0.08), radius: 1, x: 0, y: 0.5)
+                        .shadow(color: .black.opacity(0.08), radius: 1)
                 } else if hovering {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(UDSegmentedPalette.hover)

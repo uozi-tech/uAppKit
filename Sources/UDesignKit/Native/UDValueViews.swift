@@ -165,8 +165,7 @@ final class UDSegmentButton: UDNativeButton {
             // 中性浮起底 + 一点接触阴影。
             guard let context = NSGraphicsContext.current?.cgContext else { return }
             context.saveGState()
-            // CG 的阴影偏移不随翻转坐标系走，向下是负。
-            context.setShadow(offset: CGSize(width: 0, height: -0.5), blur: 2,
+            context.setShadow(offset: .zero, blur: 2,
                               color: NSColor.black.withAlphaComponent(0.08).cgColor)
             UDNativeDrawing.fill(shapePath, NSColor(UDSegmentedPalette.selected))
             context.restoreGState()

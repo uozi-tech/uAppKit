@@ -130,8 +130,8 @@ public struct UDAgentComposer<Accessory: View, Toolbar: View>: View {
     private func cardBackground(_ shape: RoundedRectangle) -> some View {
         let dark = colorScheme == .dark
         return shape.fill(UD.overlay)
-            .shadow(color: .black.opacity(dark ? 0.30 : 0.035), radius: 1, x: 0, y: 1)
-            .shadow(color: .black.opacity(dark ? 0.38 : 0.07), radius: 14, x: 0, y: 6)
+            .shadow(color: .black.opacity(dark ? 0.30 : 0.035), radius: 1)
+            .shadow(color: .black.opacity(dark ? 0.38 : 0.07), radius: 14)
     }
 
     private var card: some View {

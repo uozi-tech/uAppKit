@@ -220,10 +220,10 @@ public final class UDAgentComposerView: NSView, NSTextViewDelegate {
             super.init(frame: .zero)
             wantsLayer = true
             udPin(surface)
-            for (layer, (radius, y)) in zip(shadows, [(CGFloat(1), CGFloat(1)), (14, 6)]) {
+            for (layer, radius) in zip(shadows, [CGFloat(1), 14]) {
                 layer.shadowColor = .black
                 layer.shadowRadius = radius
-                layer.shadowOffset = CGSize(width: 0, height: y)
+                layer.shadowOffset = .zero
                 self.layer?.insertSublayer(layer, at: 0)
             }
         }

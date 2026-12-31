@@ -36,7 +36,7 @@ public extension UD {
         public nonisolated static let xxxl: CGFloat = 24
     }
 
-    /// 阴影层级 Elevation。各级均为**单层**柔和投影（不再多层堆叠）。
+    /// 阴影层级 Elevation。各级均为**单层**柔和投影（不再多层堆叠），四周均匀，不往下偏。
     enum Shadow: Sendable {
         /// 卡片 / 行悬停。设计稿 `--u-shadow-sm` `0 2 8 -4`。
         case sm
@@ -62,7 +62,6 @@ public extension UD {
 private struct UDShadowLayer {
     let opacity: Double
     let radius: CGFloat
-    let y: CGFloat
 }
 
 private struct UDShadowModifier: ViewModifier {
@@ -72,29 +71,28 @@ private struct UDShadowModifier: ViewModifier {
     func body(content: Content) -> some View {
         // 各级都是单层投影，直接挂一个 `.shadow`，不需要 AnyView 擦类型。
         let layer = self.layer
-        content.shadow(color: .black.opacity(layer.opacity), radius: layer.radius, x: 0, y: layer.y)
+        content.shadow(color: .black.opacity(layer.opacity), radius: layer.radius)
     }
 
-    /// 设计稿 CSS 投影 → SwiftUI 单层近似。
-    /// `radius = blur/2`，`y = offsetY`，不透明度在设计稿值基础上略压低（补偿 SwiftUI
-    /// 无负 spread 致投影偏满）。深色重、浅色轻。
+    /// 四周均匀散开，不往下偏（2026-12-31 定；设计稿原来的 CSS 投影都带下移）。
+    /// `radius = blur/2`，不透明度在设计稿值基础上略压低（补偿 SwiftUI 无负 spread 致投影偏满）。深色重、浅色轻。
     private var layer: UDShadowLayer {
         let dark = scheme == .dark
         switch level {
-        case .sm:   // CSS 0 2 8 -4  · 深 0.40 / 浅 0.12
+        case .sm:   // CSS 模糊 8  · 深 0.40 / 浅 0.12
             return dark
-                ? UDShadowLayer(opacity: 0.34, radius: 4, y: 2)
-                : UDShadowLayer(opacity: 0.10, radius: 4, y: 2)
-        case .md:   // CSS 0 8 24 -12 · 浅 0.14。深色不加重：浮层有细边框分界，阴影一重就像多了一圈黑边（2026-12-27 定）。
-            return UDShadowLayer(opacity: UD.panelShadowOpacity, radius: 12, y: 8)
-        case .lg:   // CSS 0 16 40 -16 · 深 0.55 / 浅 0.18
+                ? UDShadowLayer(opacity: 0.34, radius: 4)
+                : UDShadowLayer(opacity: 0.10, radius: 4)
+        case .md:   // CSS 模糊 24 · 浅 0.14。深色不加重：浮层有细边框分界，阴影一重就像多了一圈黑边（2026-12-27 定）。
+            return UDShadowLayer(opacity: UD.panelShadowOpacity, radius: 12)
+        case .lg:   // CSS 模糊 40 · 深 0.55 / 浅 0.18
             return dark
-                ? UDShadowLayer(opacity: 0.46, radius: 20, y: 16)
-                : UDShadowLayer(opacity: 0.16, radius: 20, y: 16)
-        case .menu: // CSS 0 12 32 -14 · 深 0.55 / 浅 0.16
+                ? UDShadowLayer(opacity: 0.46, radius: 20)
+                : UDShadowLayer(opacity: 0.16, radius: 20)
+        case .menu: // CSS 模糊 32 · 深 0.55 / 浅 0.16
             return dark
-                ? UDShadowLayer(opacity: 0.46, radius: 16, y: 12)
-                : UDShadowLayer(opacity: 0.14, radius: 16, y: 12)
+                ? UDShadowLayer(opacity: 0.46, radius: 16)
+                : UDShadowLayer(opacity: 0.14, radius: 16)
         }
     }
 }
@@ -111,7 +109,7 @@ public extension View {
     /// 两层：0.5pt 贴边轮廓让白旋钮在浅色轨道上有边界，3pt 柔光向四周散开。
     nonisolated func knobShadow() -> some View {
         self
-            .shadow(color: .black.opacity(0.14), radius: 0.5, x: 0, y: 0)
-            .shadow(color: .black.opacity(0.12), radius: 3, x: 0, y: 0)
+            .shadow(color: .black.opacity(0.14), radius: 0.5)
+            .shadow(color: .black.opacity(0.12), radius: 3)
     }
 }
